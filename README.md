@@ -12,8 +12,7 @@ Type `lat` to bring the panel back. Each tool also gets an alias (see `tools.jso
 Press the update button in the panel to download the newest version of everything.
 
 ## Tools
-- **Mesh cleanup** (`meshclean`): cleans imported meshes so only real corners show a line.
-- **Mesh to polysurface** (`meshtopoly`): cleanup + turns building meshes into polysurfaces, one face per flat area and material, so every corner and material border shows as a surface edge.
+- **Import & clean**: opens a bar with **Clean** (`meshclean`: cleans imported meshes, also inside blocks) and **Naked edges** (`latnaked`: toggles visible naked edges on selected meshes/blocks via the "LAT massing" display mode).
 - **Ortho fix** (`orthofix`): pins an imported orthophoto to world X/Y, so the terrain can be edited and cleaned without moving the image.
 - **Display** (`latdisplay`): window to switch Shaded / Concept and toggle silhouettes, creases and mesh wires; stays open until closed.
 - **Plant scatter** (`scatter`): places random copies of selected plant blocks with random rotation and size.

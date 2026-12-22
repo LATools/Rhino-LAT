@@ -1,5 +1,5 @@
 {
-  "version": "RLAT-16",
+  "version": "RLAT-17",
   "tools": [
     {
       "id": "display",
@@ -10,20 +10,28 @@
       "tip": "Change how the model looks in the active viewport: switch Shaded / Concept; Concept has silhouettes and creases on/off, Shaded has mesh wires on/off; the gear opens Rhino Options for that display mode. Stays open until you close it."
     },
     {
-      "id": "meshclean",
-      "name": "Mesh cleanup",
-      "file": "tools/LAT_mesh_cleanup.py",
-      "alias": "meshclean",
-      "icon": "icons/meshclean.svg",
-      "tip": "Clean imported meshes: join touching pieces (same tag and material), close gaps under 1 cm, remove duplicate faces and hidden walls, weld so only real corners show a line. Works inside blocks."
-    },
-    {
-      "id": "meshtopoly",
-      "name": "Mesh to polysurface",
-      "file": "tools/LAT_mesh_to_poly.py",
-      "alias": "meshtopoly",
-      "icon": "icons/meshtopoly.svg",
-      "tip": "For buildings: cleans the meshes (like Mesh cleanup), then turns each into a polysurface where every flat area of one material (within 5 degrees / 5 cm) is one truly flat face. Shaded surface edges then show every corner and every material border, without triangulation lines, so mesh naked edges can stay off for plants. Can be run again on polysurfaces. Works inside blocks. Round meshes (terrain, rocks) and plant layers stay meshes. Texture mapping on converted faces is not kept."
+      "id": "importclean",
+      "name": "Import & clean",
+      "icon": "icons/importclean.svg",
+      "tip": "Tools for imported models (e.g. from SketchUp): Clean, Naked edges. Opens a small bar.",
+      "bar": [
+        {
+          "id": "meshclean",
+          "name": "Clean",
+          "file": "tools/LAT_mesh_cleanup.py",
+          "alias": "meshclean",
+          "icon": "icons/meshclean.svg",
+          "tip": "Clean imported meshes: join touching pieces (same tag and material), close gaps under 1 cm, remove duplicate faces and hidden walls, weld (also across texture seams) so only real corners show a line. Works with one or many materials, and inside blocks."
+        },
+        {
+          "id": "naked",
+          "name": "Naked edges",
+          "file": "tools/LAT_naked_edges.py",
+          "alias": "latnaked",
+          "icon": "icons/naked.svg",
+          "tip": "Toggle visible naked edges on the selected meshes or blocks (and everything inside them). Use after Clean when a model has several materials, so borders like roof/wall show as lines; plants and the rest keep normal Shaded. Uses the display mode 'LAT massing' and installs it on this PC if missing."
+        }
+      ]
     },
     {
       "id": "orthofix",
