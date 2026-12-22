@@ -1,0 +1,9 @@
+{
+  "version": "RLAT-6",
+  "tools": [
+    {"id": "meshclean", "name": "Mesh cleanup", "file": "tools/LAT_mesh_cleanup.py", "alias": "meshclean", "icon": "icons/meshclean.svg",
+     "tip": "Clean imported meshes: join touching pieces (same tag and material), close gaps under 1 cm, remove duplicate faces and hidden walls, weld so only real corners show a line. Works inside blocks."},
+    {"id": "scatter", "name": "Plant scatter", "file": "tools/LAT_plant_scatter.py", "alias": "scatter", "icon": "icons/scatter.svg",
+     "tip": "Pick plant blocks, then click to place random copies of them with random rotation and size."}
+  ]
+}

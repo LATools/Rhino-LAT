@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>LAT</title>
+<style>
+html,body{margin:0;height:100%;background:#f3f3f1;color:#333;font:12px "Segoe UI",sans-serif;user-select:none;overflow:hidden}
+#bar{display:flex;flex-direction:column;box-sizing:border-box;height:100%;padding:4px 0}
+#tools{display:grid;grid-template-columns:repeat(auto-fill,40px);gap:4px;justify-content:center;align-content:start;flex:1}
+#foot{display:flex;flex-direction:column;align-items:center}
+.b{width:40px;height:40px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.b:hover{background:#e2e6dc}
+.b:active{background:#cfd8c6}
+.b svg{width:26px;height:26px}
+.sep{flex:1}
+#ver{font-size:9px;color:#888;text-align:center}
+.busy{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+</style></head>
+<body>
+<div id="bar"><div id="tools">__BUTTONS__</div><div id="foot">
+<div class="b" id="upd" title="Update&#10;Download the latest version of all Rhino-LAT tools from GitHub." onclick="upd()">__UPDATE_ICON__</div>
+<div id="ver">__VERSION__</div></div></div>
+<script>
+function send(cmd,arg){location.href='latmsg://'+cmd+'/'+encodeURIComponent(arg||'');}
+var timer=null;
+function upd(){document.querySelector('#upd svg').classList.add('busy');send('update');clearTimeout(timer);timer=setTimeout(function(){LAT.done(false,'No answer from the update (see the Rhino command line).');},60000);}
+var LAT={done:function(ok,msg){clearTimeout(timer);var u=document.getElementById('upd');u.querySelector('svg').classList.remove('busy');u.style.color=ok?'':'#b04030';if(msg)u.title='Update\n'+msg;}};
+</script></body></html>
