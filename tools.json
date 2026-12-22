@@ -1,5 +1,5 @@
 {
-  "version": "RLAT-8",
+  "version": "RLAT-9",
   "tools": [
     {
       "id": "meshclean",
@@ -15,7 +15,7 @@
       "file": "tools/LAT_ortho_fix.py",
       "alias": "orthofix",
       "icon": "icons/orthofix.svg",
-      "tip": "Select terrain with an orthophoto (e.g. from SketchUp or 3D Clip & Ship). Finds where the photo belongs from the flattest triangles and pins it to world X/Y, so moved, regraded or new terrain always shows the photo at its own position. The mesh is not changed. If the result would look different, nothing is changed."
+      "tip": "Select terrain with an orthophoto (e.g. from SketchUp or 3D Clip & Ship). Finds where the photo belongs from the flattest triangles and pins it to world X/Y, so moved, regraded or new terrain always shows the photo at its own position. The mesh is not changed. If the result would look different, nothing is changed. Option Restore puts the materials back (undo does not cover material changes)."
     },
     {
       "id": "scatter",
