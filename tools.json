@@ -1,5 +1,5 @@
 {
-  "version": "RLAT-13",
+  "version": "RLAT-14",
   "tools": [
     {
       "id": "display",
@@ -16,6 +16,14 @@
       "alias": "meshclean",
       "icon": "icons/meshclean.svg",
       "tip": "Clean imported meshes: join touching pieces (same tag and material), close gaps under 1 cm, remove duplicate faces and hidden walls, weld so only real corners show a line. Works inside blocks."
+    },
+    {
+      "id": "meshtopoly",
+      "name": "Mesh to polysurface",
+      "file": "tools/LAT_mesh_to_poly.py",
+      "alias": "meshtopoly",
+      "icon": "icons/meshtopoly.svg",
+      "tip": "For buildings: cleans the meshes (like Mesh cleanup), then turns each into a polysurface where every flat area of one material is one face. Shaded surface edges then show every corner and every material border, without triangulation lines, so mesh naked edges can stay off for plants. Works inside blocks. Round meshes (terrain, rocks) and plant layers stay meshes. Texture mapping on converted faces is not kept."
     },
     {
       "id": "orthofix",

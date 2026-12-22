@@ -1,5 +1,5 @@
 #! python 3
-# LAT mesh cleanup (LATMC-3) - Rhino 9
+# LAT mesh cleanup (LATMC-4) - Rhino 9
 # Cleans imported mesh geometry (SketchUp/DWG/round-trip exports) so edges display like SketchUp:
 #   per tag + material, meshes that touch (within 1 cm) are joined into one mesh;
 #   points closer than 1 cm are snapped together; collapsed and duplicate faces are removed
@@ -15,7 +15,7 @@ import Rhino.Geometry as rg
 import rhinoscriptsyntax as rs
 from System.Collections.Generic import List
 
-VERSION = "LATMC-3"
+VERSION = "LATMC-4"
 TOL_M = 0.01      # gaps and inaccuracies below this (metres) are treated as unwanted
 ANGLE = 20.0      # degrees: sharper corners keep a visible edge
 
@@ -249,4 +249,5 @@ def run():
           (total.get("faces_in", 0), total.get("faces_out", 0), total.get("points_snapped", 0),
            total.get("duplicates_removed", 0), total.get("internal_walls_removed", 0), total.get("degenerate_removed", 0)))
 
-run()
+if not globals().get("LAT_NO_RUN"):   # LAT mesh to polysurface loads this file for its cleanup functions
+    run()
