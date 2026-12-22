@@ -1,5 +1,5 @@
 #! python 3
-# LAT mesh cleanup (LATMC-4) - Rhino 9
+# LAT mesh cleanup (LATMC-5) - Rhino 9
 # Cleans imported mesh geometry (SketchUp/DWG/round-trip exports) so edges display like SketchUp:
 #   per tag + material, meshes that touch (within 1 cm) are joined into one mesh;
 #   points closer than 1 cm are snapped together; collapsed and duplicate faces are removed
@@ -15,7 +15,7 @@ import Rhino.Geometry as rg
 import rhinoscriptsyntax as rs
 from System.Collections.Generic import List
 
-VERSION = "LATMC-4"
+VERSION = "LATMC-5"
 TOL_M = 0.01      # gaps and inaccuracies below this (metres) are treated as unwanted
 ANGLE = 20.0      # degrees: sharper corners keep a visible edge
 
@@ -150,6 +150,9 @@ def build_mesh(pts, uvs, faces):
         if len(f) == 4: m.Faces.AddFace(f[0], f[1], f[2], f[3])
         else: m.Faces.AddFace(f[0], f[1], f[2])
     m.Normals.ComputeNormals()
+    # LATMC-5: weld like Rhino's Weld command, also across texture seams (points with different texture coordinates
+    # were kept apart before, so those edges stayed visible as lines); then split again at real corners.
+    m.Weld(math.radians(ANGLE))
     m.Unweld(math.radians(ANGLE), True)
     m.Compact()
     return m
