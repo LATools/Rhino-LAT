@@ -1,20 +1,19 @@
 #! python 3
-# LAT ortho fix (LATOF-1) - Rhino 9
-# Makes the orthophoto on imported terrain (SketchUp, 3D Clip & Ship...) a clean straight-down projection.
-# Per photo: takes the flattest triangles (they are mapped correctly even when the import mapped the photo per
-# triangle), finds the one projection from Top that fits them (rotation allowed, bad triangles and whole-tile
-# shifts ignored), and if at least half the flat area agrees, rewrites the texture coordinates of every mesh
-# using that photo. On flat ground it looks the same; steep faces show the projected (stretched) photo.
-# Afterwards the photo no longer needs texture seams, so LAT mesh cleanup can weld the terrain completely.
-# Works on meshes and inside blocks. One undo step. If the photo does not fit, nothing is changed.
+# LAT ortho fix (LATOF-2) - Rhino 9
+# Pins an imported orthophoto to world X/Y (WCS mapping on the photo's material), so the photo stays in place
+# whatever happens to the terrain: moved triangles show the photo at their new X/Y, new or regraded terrain is
+# always right, and texture seams no longer matter (Mesh cleanup can weld freely). The meshes are not changed.
+# How: per photo, the flattest triangles (correct even when the import mapped the photo per triangle) give the
+# projection from Top (rotation allowed, bad triangles and whole-tile shifts ignored). That georeference is set on
+# every material that uses the photo (imports often have many copies). A top-view snapshot before/after checks the
+# result; if the look changes, the material is restored and nothing is changed.
 # Run: the Rhino-LAT panel, or type the alias orthofix
 import os, math, random, time
 import Rhino, System
 import Rhino.Geometry as rg
 import rhinoscriptsyntax as rs
-from System.Collections.Generic import List
 
-VERSION = "LATOF-1"
+VERSION = "LATOF-2"
 
 def solve3(m, r):
     # solve 3x3 linear system m x = r (Cramer)
@@ -126,25 +125,24 @@ def fit(tris, px, tol_px=2.0, flat_deg=5.0, seed=1):
     return (A if ok else None), rep
 
 # ---------------------------------------------------------------- Rhino side
+import Rhino.Render as rr
 doc = Rhino.RhinoDoc.ActiveDoc
+CC = rr.RenderContent.ChangeContexts.Program
 
 def material_of(a):
-    src = int(a.MaterialSource)
-    mi = a.MaterialIndex
-    if src == 0:  # by layer
+    src = int(a.MaterialSource); mi = a.MaterialIndex
+    if src == 0:
         try: mi = doc.Layers[a.LayerIndex].RenderMaterialIndex
         except Exception: mi = -1
     if mi is None or mi < 0: return None
     try: return doc.Materials[mi]
     except Exception: return None
 
-def photo_of(a):
-    """(key, path or None) of the bitmap texture on the object's material, or None if it has none."""
+def legacy_photo(a):
     m = material_of(a)
     if m is None: return None
-    tex = None
     try: tex = m.GetBitmapTexture()
-    except Exception: pass
+    except Exception: tex = None
     if tex is None: return None
     path = None
     try: path = tex.FileReference.FullPath
@@ -152,8 +150,20 @@ def photo_of(a):
     if not path:
         try: path = tex.FileName
         except Exception: pass
-    if not path: return None
-    return (os.path.basename(path).lower(), path)
+    return path or None
+
+def rt_file(rt):
+    for get in (lambda: rt.SimulatedTexture(rr.RenderTexture.TextureGeneration.Disallow).Filename,
+                lambda: str(rt.GetParameter("filename"))):
+        try:
+            f = get()
+            if f: return f
+        except Exception: pass
+    return None
+
+def diffuse(rm):
+    try: return rm.GetTextureFromUsage(rr.RenderMaterial.StandardChildSlots.Diffuse)
+    except Exception: return None
 
 _size_cache = {}
 def image_size(path):
@@ -163,94 +173,167 @@ def image_size(path):
         import System.IO, System.Drawing
         fs = System.IO.File.OpenRead(path)
         try:
-            img = System.Drawing.Image.FromStream(fs, False, False)   # reads the header only
-            size = (img.Width, img.Height); img.Dispose()
-        finally:
-            fs.Close()
-    except Exception:
-        size = None
+            img = System.Drawing.Image.FromStream(fs, False, False); size = (img.Width, img.Height); img.Dispose()
+        finally: fs.Close()
+    except Exception: size = None
     _size_cache[path] = size
     return size
 
-def mesh_tris(m):
+def mesh_tris(m, xf):
     if m.TextureCoordinates.Count != m.Vertices.Count or m.Vertices.Count == 0: return []
-    V = m.Vertices; T = m.TextureCoordinates
-    out = []
+    V = m.Vertices; T = m.TextureCoordinates; out = []
+    def w(i):
+        p = rg.Point3d(V[i]); p.Transform(xf); return (p.X, p.Y, p.Z)
     for f in m.Faces:
-        idx = [(f.A, f.B, f.C)] + ([(f.A, f.C, f.D)] if f.IsQuad else [])
-        for a, b, c in idx:
-            out.append({"p": [(V[i].X, V[i].Y, V[i].Z) for i in (a, b, c)],
-                        "uv": [(T[i].X, T[i].Y) for i in (a, b, c)]})
+        for a, b, c in [(f.A, f.B, f.C)] + ([(f.A, f.C, f.D)] if f.IsQuad else []):
+            out.append({"p": [w(i) for i in (a, b, c)], "uv": [(T[i].X, T[i].Y) for i in (a, b, c)]})
     return out
 
-def reproject(m, A):
-    m2 = m.DuplicateMesh()
-    for i in range(m2.Vertices.Count):
-        p = m2.Vertices[i]
-        u, v = apply(A, p.X, p.Y)
-        m2.TextureCoordinates.SetTextureCoordinate(i, u, v)
-    return m2
+# ---- settings snapshot / restore of a render texture
+def save_rt(rt):
+    s = {}
+    for k, g in (("pm", rt.GetProjectionMode), ("ch", rt.GetMappingChannel), ("rep", rt.GetRepeat), ("off", rt.GetOffset), ("rot", rt.GetRotation)):
+        try: s[k] = g()
+        except Exception: pass
+    return s
+
+def restore_rt(rt, s):
+    rt.BeginChange(CC)
+    try:
+        if "pm" in s: rt.SetProjectionMode(s["pm"], CC)
+        if "ch" in s: rt.SetMappingChannel(s["ch"], CC)
+        if "rep" in s: rt.SetRepeat(s["rep"], CC)
+        if "off" in s: rt.SetOffset(s["off"], CC)
+        if "rot" in s: rt.SetRotation(s["rot"], CC)
+    finally: rt.EndChange()
+
+def variants(A):
+    """Candidate (repeat, offset, rotation_deg) settings for u = a x + b y + c, v = d x + e y + f.
+    Rhino's internal order of repeat/rotation/offset is not documented, so several conventions are tried."""
+    (a, b, c), (d, e, f) = A
+    sx = math.hypot(a, b); sy = math.hypot(d, e)
+    th = math.degrees(math.atan2(b, a))
+    out = []
+    for rot in (th, -th):
+        for off_mode in ("plain", "scaled", "rotated"):
+            if off_mode == "plain": off = (c, f)
+            elif off_mode == "scaled": off = (c / sx if sx else 0, f / sy if sy else 0)
+            else:
+                r = math.radians(rot); off = (c * math.cos(r) - f * math.sin(r), c * math.sin(r) + f * math.cos(r))
+            out.append(("rot%+.1f/%s" % (rot, off_mode), (sx, sy), off, rot))
+    return out
+
+def apply_variant(rt, var):
+    _, rep, off, rot = var
+    rt.BeginChange(CC)
+    try:
+        rt.SetProjectionMode(rr.TextureProjectionMode.Wcs, CC)
+        rt.SetRepeat(rg.Vector3d(rep[0], rep[1], 1.0), CC)
+        rt.SetOffset(rg.Vector3d(off[0], off[1], 0.0), CC)
+        rt.SetRotation(rg.Vector3d(0.0, 0.0, rot), CC)
+    finally: rt.EndChange()
+
+# ---- visual check: top view capture of the terrain before/after
+class Checker:
+    def __init__(self, bb):
+        self.view = None
+        try:
+            rect = System.Drawing.Rectangle(80, 80, 640, 640)
+            self.view = doc.Views.Add("LAT ortho check", Rhino.Display.DefinedViewportProjection.Top, rect, True)
+            vp = self.view.ActiveViewport
+            for dm in Rhino.Display.DisplayModeDescription.GetDisplayModes():
+                if dm.EnglishName.lower() in ("rendered", "shaded"):
+                    vp.DisplayMode = dm
+                    if dm.EnglishName.lower() == "rendered": break
+            vp.ZoomBoundingBox(bb)
+        except Exception as ex:
+            print("  (visual check unavailable: %s)" % ex); self.view = None
+
+    def grab(self):
+        if self.view is None: return None
+        self.view.Redraw()
+        vc = Rhino.Display.ViewCapture(); vc.Width = 400; vc.Height = 400; vc.ScaleScreenItems = False; vc.DrawGrid = False; vc.DrawAxes = False
+        bmp = vc.CaptureToBitmap(self.view)
+        px = []
+        for j in range(10, 390, 6):
+            for i in range(10, 390, 6):
+                c = bmp.GetPixel(i, j); px.append((c.R, c.G, c.B))
+        bmp.Dispose()
+        return px
+
+    @staticmethod
+    def diff(a, b):
+        if a is None or b is None: return None
+        return sum(abs(p[0]-q[0]) + abs(p[1]-q[1]) + abs(p[2]-q[2]) for p, q in zip(a, b)) / (3.0 * len(a))
+
+    def close(self):
+        try:
+            if self.view: self.view.Close()
+        except Exception: pass
 
 def run():
     ids = rs.GetObjects("Select terrain meshes (or blocks) with an orthophoto (LAT ortho fix)", filter=32 | 4096, preselect=True)
     if not ids: return
     t0 = time.time()
-    # collect every mesh: (where, geometry, attributes) where = ("top", id) or ("def", idef index, position)
-    items = []
-    defs = {}
-    def add_def(idef):
-        if idef is None or idef.Index in defs: return
-        objs = list(idef.GetObjects()); defs[idef.Index] = objs
-        for k, o in enumerate(objs):
-            g = o.Geometry
-            if isinstance(g, rg.Mesh): items.append((("def", idef.Index, k), g, o.Attributes))
-            elif isinstance(g, rg.InstanceReferenceGeometry): add_def(doc.InstanceDefinitions.FindId(g.ParentIdefId))
+    by_photo = {}   # file key -> {"path", "tris", "bb"}
+    def add(m, a, xf):
+        path = legacy_photo(a)
+        if not path: return
+        key = os.path.basename(path).lower()
+        g = by_photo.setdefault(key, {"path": path, "tris": [], "bb": rg.BoundingBox.Empty})
+        g["tris"] += mesh_tris(m, xf)
+        b = m.GetBoundingBox(True); b.Transform(xf); g["bb"].Union(b)
+    def walk(o, xf, depth=0):
+        g = o.Geometry
+        if isinstance(g, rg.Mesh): add(g, o.Attributes, xf)
+        elif isinstance(g, rg.InstanceReferenceGeometry) and depth < 20:
+            idef = doc.InstanceDefinitions.FindId(g.ParentIdefId)
+            if idef:
+                for c in idef.GetObjects(): walk(c, xf * g.Xform, depth + 1)
     for i in ids:
         o = doc.Objects.FindId(i)
-        if o is None: continue
-        g = o.Geometry
-        if isinstance(g, rg.Mesh): items.append((("top", o.Id), g, o.Attributes))
-        elif isinstance(g, rg.InstanceReferenceGeometry): add_def(doc.InstanceDefinitions.FindId(g.ParentIdefId))
-    # group by photo
-    groups = {}
-    skipped = 0
-    for it in items:
-        ph = photo_of(it[2])
-        if ph is None or it[1].TextureCoordinates.Count != it[1].Vertices.Count: skipped += 1; continue
-        groups.setdefault(ph[0], {"path": ph[1], "items": []})["items"].append(it)
-    if not groups:
+        if o: walk(o, rg.Transform.Identity)
+    if not by_photo:
         print("LAT ortho fix: no selected mesh has a photo texture with texture coordinates."); return
-    new_geo = {}   # where -> new mesh
+    # render materials (incl. duplicate copies) per photo file
+    rts = {}
+    for rm in doc.RenderMaterials:
+        rt = diffuse(rm)
+        if rt is None: continue
+        f = rt_file(rt)
+        if f: rts.setdefault(os.path.basename(f).lower(), []).append(rt)
     lines = []
-    for key, g in groups.items():
-        size = image_size(g["path"])
-        px = size if size else (1000.0, 1000.0)
-        tris = []
-        for it in g["items"]: tris += mesh_tris(it[1])
-        A, rep = fit(tris, px)
-        note = "" if size else " (image file not found: pixel numbers assume 1000 px)"
+    changed = 0
+    for key, g in by_photo.items():
+        size = image_size(g["path"]) or (1000.0, 1000.0)
+        A, rep = fit(g["tris"], size)
+        targets = rts.get(key, [])
         if A is None:
-            lines.append("  %s: NOT changed - %s. %d triangles, %d flat used.%s" % (key, rep.get("error"), rep["triangles"], rep.get("flat_used", 0), note))
-            continue
-        for it in g["items"]: new_geo[it[0]] = reproject(it[1], A)
-        lines.append("  %s: %d meshes reprojected from Top. %d%% of flat area fits (median %s px, max %s px), %s px/m, flat <= %d deg.%s"
-                     % (key, len(g["items"]), round(100 * rep["inlier_share"]), rep["median_px"], rep["max_inlier_px"], rep["px_per_m"], rep["flat_limit_deg"], note))
-    rec = doc.BeginUndoRecord("LAT ortho fix")
-    try:
-        for where, m in new_geo.items():
-            if where[0] == "top": doc.Objects.Replace(where[1], m)
-        for idx, objs in defs.items():
-            if not any(w[0] == "def" and w[1] == idx for w in new_geo): continue
-            geo = List[rg.GeometryBase](); att = List[Rhino.DocObjects.ObjectAttributes]()
-            for k, o in enumerate(objs):
-                m = new_geo.get(("def", idx, k))
-                geo.Add(m if m is not None else o.Geometry.Duplicate()); att.Add(o.Attributes.Duplicate())
-            if not doc.InstanceDefinitions.ModifyGeometry(idx, geo, att):
-                lines.append("  could not update block '%s'" % doc.InstanceDefinitions[idx].Name)
-    finally:
-        doc.EndUndoRecord(rec)
+            lines.append("  %s: NOT changed - %s (%d triangles, %d flat)." % (key, rep.get("error"), rep["triangles"], rep.get("flat_used", 0))); continue
+        if not targets:
+            lines.append("  %s: fit OK but no render material found that uses this image; NOT changed." % key); continue
+        saved = [save_rt(rt) for rt in targets]
+        chk = Checker(g["bb"])
+        before = chk.grab()
+        best = None
+        for var in variants(A):
+            for rt in targets: apply_variant(rt, var)
+            d = Checker.diff(before, chk.grab())
+            if d is not None and (best is None or d < best[0]): best = (d, var)
+            if d is not None and d < 2.0: break
+        ok = best is not None and best[0] < 8.0   # mean colour difference (0-255) on the top view
+        if ok:
+            for rt in targets: apply_variant(rt, best[1])
+            changed += len(targets)
+            lines.append("  %s: pinned to world X/Y (%d material(s)). Fit: %d%% of flat area, median %s px, %s px/m. Top-view difference %.1f (%s)."
+                         % (key, len(targets), round(100 * rep["inlier_share"]), rep["median_px"], rep["px_per_m"], best[0], best[1][0]))
+        else:
+            for rt, s in zip(targets, saved): restore_rt(rt, s)
+            lines.append("  %s: NOT changed - no setting reproduced the current look (best difference %s). Material restored."
+                         % (key, "n/a" if best is None else "%.1f" % best[0]))
+        chk.close()
     doc.Views.Redraw()
-    print("LAT ortho fix %s: %d photo(s), %d meshes changed, %d without a photo skipped, %.1f s" % (VERSION, len(groups), len(new_geo), skipped, time.time() - t0))
+    print("LAT ortho fix %s: %d photo(s), %d material(s) set to world mapping, %.1f s" % (VERSION, len(by_photo), changed, time.time() - t0))
     for l in lines: print(l)
 
 run()
