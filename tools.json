@@ -1,6 +1,14 @@
 {
-  "version": "RLAT-9",
+  "version": "RLAT-10",
   "tools": [
+    {
+      "id": "display",
+      "name": "Display",
+      "file": "tools/LAT_display.py",
+      "alias": "latdisplay",
+      "icon": "icons/display.svg",
+      "tip": "Change how the model looks in the active viewport: switch Shaded / Concept; Concept has silhouettes and creases on/off, Shaded has mesh wires on/off; the gear opens Rhino Options for that display mode. Stays open until you close it."
+    },
     {
       "id": "meshclean",
       "name": "Mesh cleanup",

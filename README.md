@@ -14,6 +14,7 @@ Press the update button in the panel to download the newest version of everythin
 ## Tools
 - **Mesh cleanup** (`meshclean`): cleans imported meshes so only real corners show a line.
 - **Ortho fix** (`orthofix`): pins an imported orthophoto to world X/Y, so the terrain can be edited and cleaned without moving the image.
+- **Display** (`latdisplay`): window to switch Shaded / Concept and toggle silhouettes, creases and mesh wires; stays open until closed.
 - **Plant scatter** (`scatter`): places random copies of selected plant blocks with random rotation and size.
 
 ## Adding a tool
