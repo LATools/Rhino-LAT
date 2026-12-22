@@ -1,5 +1,5 @@
 {
-  "version": "RLAT-14",
+  "version": "RLAT-15",
   "tools": [
     {
       "id": "display",
@@ -23,7 +23,7 @@
       "file": "tools/LAT_mesh_to_poly.py",
       "alias": "meshtopoly",
       "icon": "icons/meshtopoly.svg",
-      "tip": "For buildings: cleans the meshes (like Mesh cleanup), then turns each into a polysurface where every flat area of one material is one face. Shaded surface edges then show every corner and every material border, without triangulation lines, so mesh naked edges can stay off for plants. Works inside blocks. Round meshes (terrain, rocks) and plant layers stay meshes. Texture mapping on converted faces is not kept."
+      "tip": "For buildings: cleans the meshes (like Mesh cleanup), then turns each into a polysurface where every flat area of one material (within 5 degrees / 5 cm) is one truly flat face. Shaded surface edges then show every corner and every material border, without triangulation lines, so mesh naked edges can stay off for plants. Can be run again on polysurfaces. Works inside blocks. Round meshes (terrain, rocks) and plant layers stay meshes. Texture mapping on converted faces is not kept."
     },
     {
       "id": "orthofix",
