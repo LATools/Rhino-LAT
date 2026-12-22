@@ -1,5 +1,6 @@
 #! python 3
-# Rhino-LAT panel (RLATP-4): floating tool bar for the Rhino-LAT tools, update from GitHub, aliases.
+# Rhino-LAT panel (RLATP-5): floating tool bar for the Rhino-LAT tools, update from GitHub, aliases.
+# RLATP-5: buttons react on mouse press (a first click on the inactive panel window sometimes only activated it).
 # RLATP-4: a tool with "bar" in tools.json opens a sub-bar with its own buttons next to the panel; the sub-bar
 # stays while its buttons are used and closes when another panel tool starts (or the panel closes).
 # Started by LAT_start.py (or Tools > Script > Run on this file). Runs from the folder it lives in.
@@ -8,7 +9,7 @@ import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-PANEL_VERSION = "RLATP-4"
+PANEL_VERSION = "RLATP-5"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY = "rhino_lat_panel"
 PLACE = os.path.join(ROOT, "cache", "panel_window.json")   # position/size, kept across updates and restarts
@@ -59,7 +60,7 @@ def buttons(tools):
     btns = []
     for t in tools:
         title = html.escape(t["name"] + ("  (" + t["alias"] + ")" if t.get("alias") else "") + "\n" + t.get("tip", ""), quote=True)
-        btns.append('<div class="b" title="%s" onclick="send(\'run\',\'%s\')">%s</div>' % (title, t["id"], icon(t["icon"])))
+        btns.append('<div class="b" title="%s" onpointerdown="if(event.button===0)send(\'run\',\'%s\')">%s</div>' % (title, t["id"], icon(t["icon"])))
     return "".join(btns)
 
 def build_bar_html(tool):

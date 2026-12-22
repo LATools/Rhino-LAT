@@ -1,5 +1,5 @@
 {
-  "version": "RLAT-17",
+  "version": "RLAT-18",
   "tools": [
     {
       "id": "display",
@@ -13,7 +13,7 @@
       "id": "importclean",
       "name": "Import & clean",
       "icon": "icons/importclean.svg",
-      "tip": "Tools for imported models (e.g. from SketchUp): Clean, Naked edges. Opens a small bar.",
+      "tip": "Tools for imported models (e.g. from SketchUp): Clean, Naked edges, Ortho fix. Opens a small bar.",
       "bar": [
         {
           "id": "meshclean",
@@ -30,16 +30,16 @@
           "alias": "latnaked",
           "icon": "icons/naked.svg",
           "tip": "Toggle visible naked edges on the selected meshes or blocks (and everything inside them). Use after Clean when a model has several materials, so borders like roof/wall show as lines; plants and the rest keep normal Shaded. Uses the display mode 'LAT massing' and installs it on this PC if missing."
+        },
+        {
+          "id": "orthofix",
+          "name": "Ortho fix",
+          "file": "tools/LAT_ortho_fix.py",
+          "alias": "orthofix",
+          "icon": "icons/orthofix.svg",
+          "tip": "Select terrain with an orthophoto (e.g. from SketchUp or 3D Clip & Ship). Finds where the photo belongs from the flattest triangles and pins it to world X/Y, so moved, regraded or new terrain always shows the photo at its own position. The mesh is not changed. If the result would look different, nothing is changed. Option Restore puts the materials back (undo does not cover material changes)."
         }
       ]
-    },
-    {
-      "id": "orthofix",
-      "name": "Ortho fix",
-      "file": "tools/LAT_ortho_fix.py",
-      "alias": "orthofix",
-      "icon": "icons/orthofix.svg",
-      "tip": "Select terrain with an orthophoto (e.g. from SketchUp or 3D Clip & Ship). Finds where the photo belongs from the flattest triangles and pins it to world X/Y, so moved, regraded or new terrain always shows the photo at its own position. The mesh is not changed. If the result would look different, nothing is changed. Option Restore puts the materials back (undo does not cover material changes)."
     },
     {
       "id": "scatter",

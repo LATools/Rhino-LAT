@@ -15,7 +15,7 @@ html,body{margin:0;height:100%;background:#f3f3f1;color:#333;font:12px "Segoe UI
 </style></head>
 <body>
 <div id="bar"><div id="tools">__BUTTONS__</div><div id="foot">
-<div class="b" id="upd" title="Update&#10;Download the latest version of all Rhino-LAT tools from GitHub." onclick="upd()">__UPDATE_ICON__</div>
+<div class="b" id="upd" title="Update&#10;Download the latest version of all Rhino-LAT tools from GitHub." onpointerdown="if(event.button===0)upd()">__UPDATE_ICON__</div>
 <div id="ver">__VERSION__</div></div></div>
 <script>
 function send(cmd,arg){location.href='latmsg://'+cmd+'/'+encodeURIComponent(arg||'');}
