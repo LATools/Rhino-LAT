@@ -1,6 +1,14 @@
 {
-  "version": "RLAT-18",
+  "version": "RLAT-19",
   "tools": [
+    {
+      "id": "plan",
+      "name": "LAT Plan",
+      "file": "tools/LAT_plan.py",
+      "alias": "latplan",
+      "icon": "icons/plan.svg",
+      "tip": "Opens the LAT Plan window (the plan editor from SketchUp) on this model: plan, model lines, terrain and orthophoto. Being ported: Update terrain does not work yet."
+    },
     {
       "id": "display",
       "name": "Display",
