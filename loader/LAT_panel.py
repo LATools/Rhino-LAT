@@ -1,14 +1,15 @@
 #! python 3
-# Rhino-LAT panel (RLATP-1): floating tool bar for the Rhino-LAT tools, update from GitHub, aliases.
+# Rhino-LAT panel (RLATP-3): floating tool bar for the Rhino-LAT tools, update from GitHub, aliases.
 # Started by LAT_start.py (or Tools > Script > Run on this file). Runs from the folder it lives in.
 import os, json, io, shutil, zipfile, tempfile, urllib.request, html, threading
 import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-PANEL_VERSION = "RLATP-2"
+PANEL_VERSION = "RLATP-3"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY = "rhino_lat_panel"
+PLACE = os.path.join(ROOT, "cache", "panel_window.json")   # position/size, kept across updates and restarts
 
 def say(msg):
     Rhino.RhinoApp.WriteLine("Rhino-LAT: " + msg)
@@ -90,7 +91,32 @@ class Panel:
         f.Content = self.wv
         f.Closed += self.on_closed
         self.form = f
+        self.restore_place()
+        f.LocationChanged += self.save_place
+        f.SizeChanged += self.save_place
         self.reload()
+
+    def restore_place(self):
+        try:
+            p = read_json(PLACE)
+            x, y, w, h = int(p["x"]), int(p["y"]), int(p["w"]), int(p["h"])
+        except Exception:
+            return
+        # only if the title bar is still on a screen (monitor setups change)
+        on = any(s.WorkingArea.Contains(ed.PointF(x + 20, y + 10)) for s in ef.Screen.Screens)
+        if not on: return
+        self.form.ClientSize = ed.Size(max(w, 44), max(h, 120))
+        self.form.Location = ed.Point(x, y)
+
+    def save_place(self, s=None, e=None):
+        try:
+            f = self.form
+            if f.WindowState != ef.WindowState.Normal: return
+            os.makedirs(os.path.dirname(PLACE), exist_ok=True)
+            with open(PLACE, "w", encoding="utf-8") as fh:
+                json.dump({"x": f.Location.X, "y": f.Location.Y, "w": f.ClientSize.Width, "h": f.ClientSize.Height}, fh)
+        except Exception:
+            pass
 
     def reload(self):
         page, self.cfg = build_html()
@@ -134,6 +160,7 @@ class Panel:
             return
         say("updated to %s, restarting the panel" % info)
         me = os.path.abspath(__file__)
+        self.save_place()
         self.form.Close()
         Rhino.RhinoApp.RunScript(run_macro(me), False)
 
