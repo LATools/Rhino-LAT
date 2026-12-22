@@ -1,14 +1,15 @@
 #! python 3
-# Rhino-LAT Display (LATD-1): small window to change how the model looks in the active viewport.
+# Rhino-LAT Display (LATD-2): small window to change how the model looks in the active viewport.
 # Shaded <-> Concept switch; Concept: silhouettes / creases on-off; Shaded: mesh wires on-off; a gear opens
 # Rhino Options at that display mode. Stays open until its X is clicked. Running it again brings it to the front.
+# LATD-2: native Rhino-style icon buttons (LATD-1 used a web page; clicks there only applied after closing).
 # Settings belong to the display mode (every viewport using it, kept after restart), like Rhino's own Options.
-import os, re, json, html
+import os, re
 import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LATD-1"
+VERSION = "LATD-2"
 KEY = "rhino_lat_display"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DM = Rhino.Display.DisplayModeDescription
@@ -24,7 +25,8 @@ def find_mode(english):
     return None
 
 def active_vp():
-    v = sc.doc.Views.ActiveView if sc.doc else None
+    d = Rhino.RhinoDoc.ActiveDoc
+    v = d.Views.ActiveView if d else None
     return (v, v.ActiveViewport) if v else (None, None)
 
 # ---- silhouettes / creases: Rhino 9 properties, with the ini file as fallback for silhouettes ----
@@ -71,7 +73,7 @@ def commit(m):
     v, vp = active_vp()
     if vp is not None and vp.DisplayMode.Id == m.Id:
         vp.DisplayMode = DM.GetDisplayMode(m.Id)
-    sc.doc.Views.Redraw()
+    Rhino.RhinoDoc.ActiveDoc.Views.Redraw()
 
 def toggle(what):
     v, vp = active_vp()
@@ -89,7 +91,7 @@ def toggle(what):
         elif sil_ini(m, toggle=True) is None:
             say("this display mode has no silhouette setting"); return
         else:
-            sc.doc.Views.Redraw()
+            Rhino.RhinoDoc.ActiveDoc.Views.Redraw()
     elif what == "crease":
         n, val = get_prop(a, ("ShowCreases",))
         if not n: say("this Rhino has no crease setting for scripts"); return
@@ -109,101 +111,130 @@ def open_options():
     # OptionsPage opens Rhino Options at a page; a display mode's own page is tried by its name (unverified)
     Rhino.RhinoApp.RunScript('!_-OptionsPage "%s"' % name, False)
 
-PAGE = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;background:#f3f3f1;color:#333;font:12px "Segoe UI",sans-serif;user-select:none;overflow:hidden}
-#w{padding:8px;display:flex;flex-direction:column;gap:8px}
-.seg{display:flex;border:1px solid #c9ccc4;border-radius:6px;overflow:hidden}
-.seg div{flex:1;text-align:center;padding:6px 0;cursor:pointer}
-.seg div.on{background:#5d7a4e;color:#fff}
-.row{display:flex;align-items:center;gap:6px}
-.t{flex:1;display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:6px;background:#e7e9e2;cursor:pointer}
-.t:hover{background:#dde2d6}
-.sw{width:26px;height:14px;border-radius:7px;background:#b8bbb3;position:relative;flex:none}
-.sw::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:5px;background:#fff;transition:left .1s}
-.t.on .sw{background:#5d7a4e}.t.on .sw::after{left:14px}
-.t.na{opacity:.45;cursor:default}
-.g{width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px;color:#555}
-.g:hover{background:#e2e6dc}
-#opts{display:flex;flex-direction:column;gap:5px}
-#note{color:#888;font-size:11px}
-#ver{color:#aaa;font-size:9px;text-align:right}
-</style></head><body><div id="w">
-<div class="seg"><div id="m_shaded" onclick="send('mode','shaded')">Shaded</div><div id="m_concept" onclick="send('mode','concept')">Concept</div></div>
-<div id="opts"></div><div id="note"></div><div id="ver">__VER__</div></div>
-<script>
-function send(c,a){location.href='latmsg://'+c+'/'+encodeURIComponent(a||'');}
-function tog(id,label,v){var na=(v===null||v===undefined);return '<div class="t'+(v?' on':'')+(na?' na':'')+'" '+(na?'title="Not available in this Rhino"':'onclick="send(\'toggle\',\''+id+'\')"')+'><span>'+label+'</span><span class="sw"></span></div>';}
-var gear='<div class="g" title="Open Rhino Options for this display mode" onclick="send(\'options\')">&#9881;</div>';
-var LAT={set:function(s){
- document.getElementById('m_shaded').className=s.mode=='shaded'?'on':'';
- document.getElementById('m_concept').className=s.mode=='concept'?'on':'';
- var o='',n='';
- if(s.mode=='concept'){o='<div class="row">'+tog('sil','Silhouettes',s.sil)+'</div><div class="row">'+tog('crease','Creases',s.crease)+gear+'</div>';}
- else if(s.mode=='shaded'){o='<div class="row">'+tog('wires','Mesh wires',s.wires)+gear+'</div>';}
- else if(s.mode=='other'){n='Viewport is in '+s.name+'.';}
- document.getElementById('opts').innerHTML=o;document.getElementById('note').textContent=n;}};
-</script></body></html>"""
+# ---- icons, drawn in code (20 px), colours match the panel icon ----
+C = lambda h: ed.Color.FromArgb(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+YEL, RED, BLU, INK, PALE = C("f2c14e"), C("e07a5f"), C("4f9dd6"), C("3a3a3a"), C("c8cac4")
+P = lambda *xy: [ed.PointF(xy[i], xy[i + 1]) for i in range(0, len(xy), 2)]
+TOP, LEFT, RIGHT = P(10, 2, 17, 6, 10, 10, 3, 6), P(3, 6, 10, 10, 10, 18, 3, 14), P(17, 6, 10, 10, 10, 18, 17, 14)
+OUTLINE = P(10, 2, 17, 6, 17, 14, 10, 18, 3, 14, 3, 6)
+INNER = [P(3, 6, 10, 10), P(17, 6, 10, 10), P(10, 10, 10, 18)]
+
+def icon(draw):
+    b = ed.Bitmap(20, 20, ed.PixelFormat.Format32bppRgba)
+    g = ed.Graphics(b)
+    g.AntiAlias = True
+    draw(g)
+    g.Dispose()
+    return b
+
+def poly(g, pts, fill=None, line=None, w=1.0):
+    if fill is not None: g.FillPolygon(fill, pts)
+    if line is not None: g.DrawPolygon(ed.Pen(line, w), pts)
+
+def lines(g, segs, col, w):
+    pen = ed.Pen(col, w)
+    for s in segs: g.DrawLine(pen, s[0], s[1])
+
+def d_shaded(g):
+    poly(g, TOP, YEL, INK); poly(g, LEFT, RED, INK); poly(g, RIGHT, BLU, INK)
+def d_concept(g):
+    poly(g, OUTLINE, ed.Colors.White, INK, 1.4); lines(g, INNER, INK, 1.0)
+def d_sil(g):
+    poly(g, OUTLINE, ed.Colors.White); lines(g, INNER, PALE, 1.0); poly(g, OUTLINE, None, INK, 2.2)
+def d_crease(g):
+    poly(g, OUTLINE, ed.Colors.White, PALE, 1.0); lines(g, INNER, INK, 2.2)
+def d_wires(g):
+    g.FillRectangle(ed.Colors.White, 2, 2, 16, 16)
+    pen = ed.Pen(BLU, 1.0)
+    for i in (2, 7.3, 12.6, 18):
+        g.DrawLine(pen, 2, i, 18, i); g.DrawLine(pen, i, 2, i, 18)
+    for a, b in ((2, 7.3), (7.3, 12.6), (12.6, 18)):
+        for c, d in ((2, 7.3), (7.3, 12.6), (12.6, 18)): g.DrawLine(pen, a, d, b, c)
+def d_gear(g):
+    import math
+    pts = []
+    for i in range(32):
+        a = i * math.pi / 16; r = 8.5 if (i // 2) % 2 == 0 else 6.2
+        pts.append(ed.PointF(10 + r * math.cos(a), 10 + r * math.sin(a)))
+    poly(g, pts, C("8a8d86"), INK, 1.0)
+    g.FillEllipse(ed.Colors.White, 7, 7, 6, 6)
+
+ON_BG = C("cfe0c3")
 
 class Window:
     def __init__(self):
         f = ef.Form()
         f.Title = "LAT display"
         f.WindowStyle = ef.WindowStyle.Utility
-        f.Resizable = True
+        f.Resizable = False
         f.Minimizable = False
         f.Maximizable = False
         f.ShowInTaskbar = False
         f.Owner = Rhino.UI.RhinoEtoApp.MainWindow
-        f.ClientSize = ed.Size(190, 150)
-        f.MinimumSize = ed.Size(150, 110)
-        self.wv = ef.WebView()
-        self.wv.DocumentLoading += self.on_nav
-        self.wv.DocumentLoaded += self.on_loaded
-        f.Content = self.wv
-        f.Closed += self.on_closed
         self.form = f
-        self.loaded = False
+        self.b = {}
+        def btn(key, draw, tip, action):
+            b = ef.Button()
+            b.Image = icon(draw); b.ToolTip = tip
+            b.Size = ed.Size(28, 28); b.MinimumSize = ed.Size(28, 28)
+            b.Click += lambda s, e: self.do(action)
+            self.b[key] = b
+            return b
+        row = ef.StackLayout()
+        row.Orientation = ef.Orientation.Horizontal
+        row.Spacing = 2; row.Padding = ed.Padding(3)
+        for b in (btn("shaded", d_shaded, "Shaded", lambda: set_mode("shaded")),
+                  btn("concept", d_concept, "Concept", lambda: set_mode("concept"))):
+            row.Items.Add(ef.StackLayoutItem(b))
+        gap = ef.Panel(); gap.Size = ed.Size(6, 1); row.Items.Add(ef.StackLayoutItem(gap))
+        for b in (btn("sil", d_sil, "Silhouettes on/off", lambda: toggle("sil")),
+                  btn("crease", d_crease, "Creases on/off", lambda: toggle("crease")),
+                  btn("wires", d_wires, "Mesh wires on/off", lambda: toggle("wires")),
+                  btn("options", d_gear, "Rhino Options for this display mode", open_options)):
+            row.Items.Add(ef.StackLayoutItem(b))
+        f.Content = row
+        f.Closed += self.on_closed
+        self.default_bg = self.b["shaded"].BackgroundColor
         self.last = None
-        os.makedirs(os.path.join(ROOT, "cache"), exist_ok=True)
-        page = os.path.join(ROOT, "cache", "display_built.html")
-        with open(page, "w", encoding="utf-8") as fh: fh.write(PAGE.replace("__VER__", VERSION))
-        self.wv.Url = System.Uri(page)
-        # keep the switches in step with changes made elsewhere (other viewport, Rhino Options, ...)
+        self.mode = None
+        self.refresh()
+        # keep the buttons in step with changes made elsewhere (other viewport, Rhino Options, ...)
         self.timer = ef.UITimer()
         self.timer.Interval = 0.5
-        self.timer.Elapsed += self.tick
+        self.timer.Elapsed += lambda s, e: self.refresh()
         self.timer.Start()
 
-    def on_loaded(self, s, e):
-        self.loaded = True; self.last = None
-
-    def tick(self, s, e):
-        if not self.loaded: return
+    def do(self, action):
         try:
-            st = json.dumps(state())
+            action()
         except Exception as ex:
-            st = json.dumps({"mode": "none"})
-        if st != self.last:
-            self.last = st
-            try: self.wv.ExecuteScript("LAT.set(%s)" % st)
+            say("failed: %s" % ex)
+        self.last = None
+        self.refresh()
+
+    def refresh(self):
+        try:
+            s = state()
+        except Exception:
+            s = {"mode": "none"}
+        key = repr(sorted(s.items()))
+        if key == self.last: return
+        self.last = key
+        m = s.get("mode")
+        def mark(k, on, visible=True, enabled=True):
+            b = self.b[k]
+            b.Visible = visible; b.Enabled = enabled
+            b.BackgroundColor = ON_BG if on else self.default_bg
+        mark("shaded", m == "shaded")
+        mark("concept", m == "concept")
+        mark("sil", bool(s.get("sil")), m == "concept", s.get("sil") is not None)
+        mark("crease", bool(s.get("crease")), m == "concept", s.get("crease") is not None)
+        mark("wires", bool(s.get("wires")), m == "shaded")
+        mark("options", False, m in ("shaded", "concept"))
+        if m != self.mode:      # buttons shown/hidden: let the window shrink or grow to fit
+            self.mode = m
+            try: self.form.ClientSize = ed.Size(-1, -1)
             except Exception: pass
-
-    def on_nav(self, s, e):
-        u = str(e.Uri)
-        if not u.startswith("latmsg:"): return
-        e.Cancel = True
-        parts = u.split("://", 1)[1].strip("/").split("/", 1)
-        cmd = parts[0]; arg = System.Uri.UnescapeDataString(parts[1]) if len(parts) > 1 else ""
-        Rhino.RhinoApp.InvokeOnUiThread(System.Action(lambda: self.handle(cmd, arg)))
-
-    def handle(self, cmd, arg):
-        try:
-            if cmd == "mode": set_mode(arg)
-            elif cmd == "toggle": toggle(arg)
-            elif cmd == "options": open_options()
-            self.last = None; self.tick(None, None)
-        except Exception as ex:
-            say("%s failed: %s" % (cmd, ex))
 
     def on_closed(self, s, e):
         try: self.timer.Stop()
