@@ -1,15 +1,15 @@
 #! python 3
-# Rhino-LAT Display (LATD-2): small window to change how the model looks in the active viewport.
+# Rhino-LAT Display (LATD-3): small window to change how the model looks in the active viewport.
 # Shaded <-> Concept switch; Concept: silhouettes / creases on-off; Shaded: mesh wires on-off; a gear opens
 # Rhino Options at that display mode. Stays open until its X is clicked. Running it again brings it to the front.
-# LATD-2: native Rhino-style icon buttons (LATD-1 used a web page; clicks there only applied after closing).
+# LATD-3: explicit window size (LATD-2's auto size collapsed the window). LATD-2: native Rhino-style icon buttons (LATD-1 used a web page; clicks there only applied after closing).
 # Settings belong to the display mode (every viewport using it, kept after restart), like Rhino's own Options.
 import os, re
 import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LATD-2"
+VERSION = "LATD-3"
 KEY = "rhino_lat_display"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DM = Rhino.Display.DisplayModeDescription
@@ -233,8 +233,9 @@ class Window:
         mark("options", False, m in ("shaded", "concept"))
         if m != self.mode:      # buttons shown/hidden: let the window shrink or grow to fit
             self.mode = m
-            try: self.form.ClientSize = ed.Size(-1, -1)
-            except Exception: pass
+            n = sum(1 for b in self.b.values() if b.Visible)
+            # explicit size: 28 px buttons, 2 px spacing, 3 px padding, 6 px gap (+2 spacing) after the mode buttons
+            self.form.ClientSize = ed.Size(6 + n * 28 + (n - 1) * 2 + (8 if n > 2 else 0), 34)
 
     def on_closed(self, s, e):
         try: self.timer.Stop()
