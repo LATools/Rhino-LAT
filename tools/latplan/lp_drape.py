@@ -11,7 +11,9 @@ import Rhino, System
 import Rhino.Geometry as rg
 from System.Collections.Generic import List
 
-VERSION = "LPD-5"
+VERSION = "LPD-6"
+# LPD-6: Rhino copies the photo material for every new result mesh; the copies the previous result used are
+# deleted once nothing uses them (they piled up, 4 per update). Same in Restore.
 # LPD-5: faster face labelling: region edges bucketed in 1 m bands of y, so a point only tests nearby edges;
 # timings per step in the stats.
 # LPD-4: a new graded triangle takes the material of the replaced triangle under its centre (photo tiles),
@@ -287,8 +289,7 @@ def write(results):
     """Replace the previous result: one mesh per material on the output layer; original terrain hidden."""
     del WRITE_LOG[:]
     d = doc()
-    for o in list(d.Objects):
-        if o.Attributes.GetUserString(TAG): d.Objects.Delete(o, True)
+    old_mats = delete_outputs(d)
     li = out_layer(); n = 0
     for ter, per in results:
         for mi, parts in per.items():
@@ -311,12 +312,38 @@ def write(results):
         if not ter.IsHidden:
             ter.Attributes.SetUserString(HIDDEN, "1"); ter.CommitChanges()
             d.Objects.Hide(ter, True)
+    drop_unused(d, old_mats)
     return n
 
+def delete_outputs(d):
+    """Delete the previous result; returns the material indices it used."""
+    es = Rhino.DocObjects.ObjectEnumeratorSettings(); es.HiddenObjects = True; es.LockedObjects = True
+    mats = set()
+    for o in list(d.Objects.GetObjectList(es)):
+        if o.Attributes.GetUserString(TAG):
+            mats.add(o.Attributes.MaterialIndex); d.Objects.Delete(o, True)
+    return mats
+
+def drop_unused(d, mats):
+    """Delete the given materials if no object, layer or block geometry uses them (not the plan's LAT materials)."""
+    mats = set(i for i in mats if i is not None and i >= 0)
+    if not mats: return
+    es = Rhino.DocObjects.ObjectEnumeratorSettings(); es.HiddenObjects = True; es.LockedObjects = True
+    for o in d.Objects.GetObjectList(es): mats.discard(o.Attributes.MaterialIndex)
+    for l in d.Layers: mats.discard(l.RenderMaterialIndex)
+    for idef in d.InstanceDefinitions:
+        if idef is None or idef.IsDeleted: continue
+        for o in idef.GetObjects(): mats.discard(o.Attributes.MaterialIndex)
+    for i in mats:
+        m = d.Materials[i]
+        if m is None or m.IsDeleted or m.Name.startswith("LAT "): continue
+        d.Materials.Delete(i, True)
+
 def restore():
-    d = doc(); n = 0
-    for o in list(d.Objects.GetObjectList(Rhino.DocObjects.ObjectEnumeratorSettings())):
-        if o.Attributes.GetUserString(TAG): d.Objects.Delete(o, True); n += 1
+    d = doc()
+    es = Rhino.DocObjects.ObjectEnumeratorSettings(); es.HiddenObjects = True
+    n = sum(1 for o in d.Objects.GetObjectList(es) if o.Attributes.GetUserString(TAG))
+    drop_unused(d, delete_outputs(d))
     s = Rhino.DocObjects.ObjectEnumeratorSettings(); s.HiddenObjects = True
     for o in d.Objects.GetObjectList(s):
         if o.Attributes.GetUserString(HIDDEN):
