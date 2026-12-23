@@ -8,7 +8,7 @@ import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LPH-1"
+VERSION = "LPH-2"
 KEY = "rhino_lat_plan_window"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -39,7 +39,16 @@ BRIDGE = r"""<script>
 })();
 </script>"""
 
+LOG = os.path.join(ROOT, "cache", "latplan_log.txt")
+
+def log(msg):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f: f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
+    except Exception: pass
+
 def say(msg):
+    log(msg)
     Rhino.RhinoApp.WriteLine("LAT Plan: " + msg)
 
 def load_ui():
@@ -110,6 +119,7 @@ class PlanWindow:
         Rhino.RhinoApp.InvokeOnUiThread(System.Action(after))
 
     def js(self, code):
+        if len(code) > 200: log("-> %s... (%d chars)" % (code[:60], len(code)))
         try:
             if self.core is not None: self.core.ExecuteScriptAsync(code)
             else: self.wv.ExecuteScript(code)
@@ -127,6 +137,7 @@ class PlanWindow:
             m = json.loads(txt); name = m.get("n"); args = m.get("a") or []
         except Exception as ex:
             say("message not readable: %s" % ex); return
+        log("<- %s (%d chars)" % (name, len(txt)))
         h = getattr(self, "cb_" + name, None)
         if h is None:
             say("'%s' is not available in the Rhino version yet" % name)
@@ -148,8 +159,10 @@ class PlanWindow:
         raw = R.get("data")
         try: plan = json.loads(raw) if raw else None
         except Exception: plan = None
+        log("ready: plan %d chars" % len(raw or ""))
         segs = R.underlay_segs()
         ms = int((time.time() - t0) * 1000)
+        log("ready: underlay %d segments in %d ms" % (len(segs) // 4, ms))
         view = R.camera_view() or (self.ui.get("views") or {}).get(self.model_key())
         ters = R.find_terrains()
         self.call("init", {"plan": plan, "underlay": segs, "underlayInner": 0, "view": view, "ui": self.ui.get("ui"), "ms": ms})
