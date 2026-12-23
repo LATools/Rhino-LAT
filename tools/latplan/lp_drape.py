@@ -11,7 +11,9 @@ import Rhino, System
 import Rhino.Geometry as rg
 from System.Collections.Generic import List
 
-VERSION = "LPD-2"
+VERSION = "LPD-3"
+# LPD-3: meshes are cleaned (degenerate faces, unused points) and checked before they are added; Rhino silently
+# refuses invalid meshes, which left whole materials out (holes in the terrain).
 # LPD-2: every face is labelled by its own centre (LPD-1 labelled whole split pieces by one face: where an outline did
 # not close on the mesh, a whole piece took one material and large wrong areas appeared).
 OUT_LAYER = "LAT Plan terrain"
@@ -213,8 +215,28 @@ def drape(R, regions, grade):
         stats_all.append(st)
     return results, stats_all, time.time() - t0
 
+WRITE_LOG = []
+
+def rebuild(src):
+    """Plain copy of a mesh face by face (drops whatever made it invalid)."""
+    m = rg.Mesh(); vm = {}
+    for f in src.Faces:
+        idx = (f.A, f.B, f.C, f.D) if f.IsQuad else (f.A, f.B, f.C)
+        ids = []
+        for vi in idx:
+            if vi not in vm:
+                v = src.Vertices[vi]; vm[vi] = m.Vertices.Add(v.X, v.Y, v.Z)
+            ids.append(vm[vi])
+        if len(set(ids)) < 3: continue
+        if len(ids) == 4 and len(set(ids)) == 4: m.Faces.AddFace(ids[0], ids[1], ids[2], ids[3])
+        else:
+            u = list(dict.fromkeys(ids)); m.Faces.AddFace(u[0], u[1], u[2])
+    m.Normals.ComputeNormals(); m.Compact()
+    return m
+
 def write(results):
     """Replace the previous result: one mesh per material on the output layer; original terrain hidden."""
+    del WRITE_LOG[:]
     d = doc()
     for o in list(d.Objects):
         if o.Attributes.GetUserString(TAG): d.Objects.Delete(o, True)
@@ -224,12 +246,19 @@ def write(results):
             m = rg.Mesh()
             for p in parts: m.Append(p)
             m.Vertices.CombineIdentical(True, True)
+            m.Faces.CullDegenerateFaces(); m.Vertices.CullUnused()
             m.Normals.ComputeNormals(); m.Compact()
+            if not m.IsValid:
+                ok, why = m.IsValidWithLog()
+                WRITE_LOG.append("mesh for material %s invalid (%s); trying a rebuild" % (mi, (why or "").strip()[:200]))
+                m = rebuild(m)
             a = Rhino.DocObjects.ObjectAttributes(); a.LayerIndex = li
             if mi is not None and mi >= 0:
                 a.MaterialSource = Rhino.DocObjects.ObjectMaterialSource.MaterialFromObject; a.MaterialIndex = mi
             a.SetUserString(TAG, str(ter.Id)); a.Name = "LAT Plan terrain"
-            d.Objects.AddMesh(m, a); n += 1
+            gid = d.Objects.AddMesh(m, a)
+            if gid == System.Guid.Empty: WRITE_LOG.append("mesh for material %s (%d faces) NOT added by Rhino" % (mi, m.Faces.Count))
+            else: n += 1
         if not ter.IsHidden:
             ter.Attributes.SetUserString(HIDDEN, "1"); ter.CommitChanges()
             d.Objects.Hide(ter, True)

@@ -325,6 +325,7 @@ class PlanWindow:
             d.Views.Redraw()
             total = time.time() - t0
             say("update: %d regions, JS %s ms, %s; %d meshes written, total %.2f s" % (len(regions), js_ms, stats, n, total))
+            for w in D.WRITE_LOG: say("update: " + w)
             self.flash("Terrain updated in %.2f s (%d meshes, one per material)." % (total, n))
         except Exception as ex:
             if rec is not None: d.EndUndoRecord(rec)
