@@ -8,7 +8,7 @@ import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LPH-3"
+VERSION = "LPH-4"
 KEY = "rhino_lat_plan_window"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -57,8 +57,10 @@ def load_ui():
     except Exception: return {}
 
 class PlanWindow:
-    def __init__(self, R):
+    def __init__(self, R, D=None):
         self.R = R                       # lp_rhino module
+        self.D = D                       # lp_drape module (Update terrain)
+        self.grade_clean = False
         self.parts = {}; self.last_plan = None; self.ter = None; self.ter_ver = 0; self.mat_ver = 0; self.tz = None
         self.ui = load_ui(); self.loaded = False; self.core = None
         f = ef.Form()
@@ -264,6 +266,78 @@ class PlanWindow:
             Rhino.RhinoApp.RunScript('_-RunPythonScript "%s"' % os.path.join(os.path.dirname(HERE), "LAT_plan.py"), False)
         Rhino.RhinoApp.InvokeOnUiThread(System.Action(again))
 
+    # ------------------------------------------------------------ Update terrain (port of grade_prep / update_terrain)
+    def cb_lat_grade_prep(self, js=None, *a):
+        t0 = time.time(); R = self.R
+        try:
+            req = json.loads(js) if js else {}
+            boxes = [[float(v) for v in b] for b in (req.get("boxes") or [])]
+            if self.grade_clean and req.get("sig") and req.get("sig") == R.get("grade_sig") and R.get("grade"):
+                say("grade prep: heights unchanged, grading reused")
+                self.js("LATPLAN.gradeKeep()"); return
+            out = []; n = 0
+            for o, tris in R.terrain_triangles():
+                lst = []
+                for w, _ in tris:
+                    xs = (w[0][0], w[1][0], w[2][0]); ys = (w[0][1], w[1][1], w[2][1])
+                    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                    if not any(x1 >= b[0] and x0 <= b[2] and y1 >= b[1] and y0 <= b[3] for b in boxes): continue
+                    lst.append([[round(c, 6) for p in w for c in p], R.tri_key(w)])
+                n += len(lst)
+                out.append({"id": str(o.Id), "tris": lst})
+            if not out: self.flash('No terrain found: its name or layer must contain "ter".')
+            say("grade prep: %d boxes, %d terrain triangles sent in %d ms" % (len(boxes), n, int((time.time() - t0) * 1000)))
+            self.call("gradeTerrain", {"terrains": out})
+        except Exception as ex:
+            say("grade prep failed: %s\n%s" % (ex, traceback.format_exc()))
+            self.flash("Reading the terrain failed: %s" % ex)
+            self.js("LATPLAN.updateDone && LATPLAN.updateDone()")
+
+    def cb_lat_update(self, js=None, js_ms=None, *a):
+        t0 = time.time(); R = self.R; D = self.D
+        d = Rhino.RhinoDoc.ActiveDoc
+        rec = None
+        try:
+            data = json.loads(js)
+            regions = data.get("regions") or []
+            if not R.find_terrains():
+                self.flash('No terrain found: its name or layer must contain "ter".'); return
+            R.put("regions", json.dumps(regions, separators=(",", ":")))
+            tol = (data.get("settings") or {}).get("tol") or {}
+            if float(tol.get("d3") or 0) > 0: R.put("tol3d_cm", str(float(tol["d3"])))
+            if data.get("plan"): R.put("data", json.dumps(data["plan"], separators=(",", ":")))
+            if "grade" in data:
+                gr = data.get("grade") or {}
+                R.put("grade", json.dumps(gr, separators=(",", ":")) if gr else None)
+                R.put("grade_sig", str(data.get("grade_sig") or ""))
+                self.grade_clean = True
+                grade = gr
+            else:
+                raw = R.get("grade")
+                grade = json.loads(raw) if raw else {}
+            rec = d.BeginUndoRecord("LAT Plan update terrain")
+            results, stats, secs = D.drape(R, regions, grade)
+            n = D.write(results)
+            d.EndUndoRecord(rec); rec = None
+            d.Views.Redraw()
+            total = time.time() - t0
+            say("update: %d regions, JS %s ms, %s; %d meshes written, total %.2f s" % (len(regions), js_ms, stats, n, total))
+            self.flash("Terrain updated in %.2f s (%d meshes, one per material)." % (total, n))
+        except Exception as ex:
+            if rec is not None: d.EndUndoRecord(rec)
+            say("update failed: %s\n%s" % (ex, traceback.format_exc()))
+            self.flash("Update failed: %s" % ex)
+        finally:
+            self.js("LATPLAN.updateDone && LATPLAN.updateDone()")
+
+    def cb_lat_restore(self, *a):
+        d = Rhino.RhinoDoc.ActiveDoc
+        rec = d.BeginUndoRecord("LAT Plan restore terrain")
+        try: n = self.D.restore()
+        finally: d.EndUndoRecord(rec)
+        d.Views.Redraw()
+        self.flash("Restored the original terrain (%d result meshes removed)." % n if n else "Nothing to restore.")
+
     # ------------------------------------------------------------ closing
     def on_closed(self, s, e):
         try:
@@ -275,14 +349,14 @@ class PlanWindow:
         except Exception: pass
         sc.sticky.pop(KEY, None)
 
-def open_window(R):
+def open_window(R, D=None):
     w = sc.sticky.get(KEY)
     if w is not None:
         try:
             w.form.BringToFront(); return w
         except Exception:
             sc.sticky.pop(KEY, None)
-    w = PlanWindow(R)
+    w = PlanWindow(R, D)
     sc.sticky[KEY] = w
     w.form.Show()
     return w
