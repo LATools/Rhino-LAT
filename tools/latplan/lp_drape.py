@@ -1,0 +1,228 @@
+# LAT Plan for Rhino - Update terrain (LPD-1)
+# Rhino version of the SketchUp drape: the plan window sends the regions (2D outlines per material, metres) and the
+# grading (terrain triangles to replace and the new ones). Here:
+#   1. the original terrain (the "ter" object, never changed) is read as triangles, the grading swapped in;
+#   2. the region outlines are projected straight down onto it and cut into it (Rhino's own mesh splitting);
+#   3. every piece gets the material of the region it lies in (or keeps the terrain's own, e.g. the orthophoto);
+#   4. the result is ONE MESH PER MATERIAL on layer "LAT Plan terrain"; the original terrain is hidden, not changed.
+# Restore deletes the result and shows the original again.
+import math, json, time
+import Rhino, System
+import Rhino.Geometry as rg
+from System.Collections.Generic import List
+
+VERSION = "LPD-1"
+OUT_LAYER = "LAT Plan terrain"
+TAG = "LAT_plan_output"        # user string on result objects
+HIDDEN = "LAT_plan_hidden"     # user string on original terrain objects hidden by an update
+
+def doc(): return Rhino.RhinoDoc.ActiveDoc
+
+def unit():   # metres -> model units
+    return Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Meters, doc().ModelUnitSystem)
+
+# ---------------------------------------------------------------- point in region (even-odd over all rings)
+def pip(x, y, ring):
+    inside = False; n = len(ring); j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]; xj, yj = ring[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi: inside = not inside
+        j = i
+    return inside
+
+class RegionIndex:
+    def __init__(self, regions):
+        self.regs = []
+        for ri, r in enumerate(regions):
+            rings = [[(float(p[0]), float(p[1])) for p in ring] for ring in r.get("paths", []) if len(ring) >= 3]
+            if not rings: continue
+            xs = [p[0] for g in rings for p in g]; ys = [p[1] for g in rings for p in g]
+            self.regs.append((ri, rings, (min(xs), min(ys), max(xs), max(ys))))
+
+    def label(self, x, y):
+        """index of the region containing (x, y) in metres; regions from the window are disjoint"""
+        for ri, rings, b in self.regs:
+            if x < b[0] or x > b[2] or y < b[1] or y > b[3]: continue
+            inside = False
+            for g in rings:
+                if pip(x, y, g): inside = not inside
+            if inside: return ri
+        return None
+
+# ---------------------------------------------------------------- materials
+def hex_color(h):
+    h = (h or "#cccccc").lstrip("#")
+    try: return System.Drawing.Color.FromArgb(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except Exception: return System.Drawing.Color.LightGray
+
+def region_material(r):
+    """Rhino material for a plan material (by name 'LAT <name>'), colour kept in step with the plan."""
+    name = "LAT " + (r.get("name") or r.get("mat") or "material")
+    mats = doc().Materials
+    idx = mats.Find(name, True)
+    col = hex_color(r.get("color"))
+    if idx < 0:
+        m = Rhino.DocObjects.Material(); m.Name = name; m.DiffuseColor = col
+        idx = mats.Add(m)
+    else:
+        m = mats[idx]
+        if m.DiffuseColor.ToArgb() != col.ToArgb():
+            m2 = m.Duplicate() if hasattr(m, "Duplicate") else Rhino.DocObjects.Material(m)
+            m2.DiffuseColor = col; mats.Modify(m2, idx, True)
+    return idx
+
+def out_layer():
+    L = doc().Layers
+    i = L.FindByFullPath(OUT_LAYER, -1)
+    if i < 0:
+        l = Rhino.DocObjects.Layer(); l.Name = OUT_LAYER; i = L.Add(l)
+    return i
+
+# ---------------------------------------------------------------- the terrain with the grading swapped in
+def terrain_mesh(R, ter, grade):
+    """One mesh (model units) of a terrain object: its triangles, grading applied. Returns (mesh, face materials)."""
+    k = unit(); s = 1.0 / k
+    tris = []
+    for m, xf, a in R.walk_meshes(ter):
+        mat = R.material_of(a)
+        mi = mat.Index if mat is not None else -1
+        V = m.Vertices; pts = []
+        for i in range(V.Count):
+            p = rg.Point3d(V[i]); p.Transform(xf); pts.append((p.X, p.Y, p.Z))
+        for f in m.Faces:
+            for t in ((f.A, f.B, f.C), (f.A, f.C, f.D)) if f.IsQuad else ((f.A, f.B, f.C),):
+                tris.append(([pts[t[0]], pts[t[1]], pts[t[2]]], mi))
+    stats = {"terrain_tris": len(tris)}
+    entry = (grade or {}).get(str(ter.Id))
+    if entry and entry.get("tris"):
+        rm = set(entry.get("remove") or [])
+        keymat = {}; kept = []; corners = []; removed = 0
+        for w, mi in tris:
+            key = R.tri_key([(p[0] * s, p[1] * s, p[2] * s) for p in w])
+            if key in rm:
+                removed += 1; keymat[key] = mi; corners.extend(w); continue
+            kept.append((w, mi))
+        if removed != len(rm):
+            stats["grade"] = "SKIPPED (terrain changed: %d/%d triangles found)" % (removed, len(rm))
+        else:
+            # snap new corners within 2 mm to the corners of replaced triangles, so they join the kept terrain
+            cell = 0.1 * k; grid = {}
+            for c in set(corners): grid.setdefault((int(math.floor(c[0] / cell)), int(math.floor(c[1] / cell))), []).append(c)
+            tol = 0.002 * k
+            fallback_mi = max(set(keymat.values()), key=list(keymat.values()).count) if keymat else -1
+            for item in entry["tris"]:
+                v = item[0]; key = item[1] if len(item) > 1 else None
+                pts = []
+                for j in range(3):
+                    p = (float(v[3 * j]) * k, float(v[3 * j + 1]) * k, float(v[3 * j + 2]) * k)
+                    gx, gy = int(math.floor(p[0] / cell)), int(math.floor(p[1] / cell)); best = None; bd = tol
+                    for ax in (gx - 1, gx, gx + 1):
+                        for ay in (gy - 1, gy, gy + 1):
+                            for c in grid.get((ax, ay), ()):
+                                d = math.hypot(c[0] - p[0], c[1] - p[1])
+                                if d < bd: bd = d; best = c
+                    if best is not None:
+                        p = best if abs(p[2] - best[2]) < 0.005 * k else (best[0], best[1], p[2])
+                    pts.append(p)
+                kept.append((pts, keymat.get(key, fallback_mi)))
+            stats["grade"] = "replaced %d with %d" % (removed, len(entry["tris"]))
+            tris = kept
+    m = rg.Mesh(); fm = []
+    vmap = {}
+    for w, mi in tris:
+        ids = []
+        for p in w:
+            kk = (round(p[0] * 2000), round(p[1] * 2000), round(p[2] * 2000))
+            if kk not in vmap: vmap[kk] = m.Vertices.Add(p[0], p[1], p[2])
+            ids.append(vmap[kk])
+        if ids[0] != ids[1] and ids[1] != ids[2] and ids[0] != ids[2]:
+            m.Faces.AddFace(ids[0], ids[1], ids[2]); fm.append(mi)
+    m.Normals.ComputeNormals()
+    return m, fm, stats
+
+# ---------------------------------------------------------------- cut, label, collect per material
+def drape(R, regions, grade):
+    t0 = time.time()
+    k = unit(); s = 1.0 / k
+    tol = max(doc().ModelAbsoluteTolerance, 0.001 * k)
+    idx = RegionIndex(regions)
+    rmat = {ri: region_material(regions[ri]) for ri, _, _ in idx.regs}
+    results = []; stats_all = []
+    for ter in R.find_terrains():
+        mesh, fm, st = terrain_mesh(R, ter, grade)
+        # region outlines projected straight down onto the terrain (3D polylines on the mesh)
+        crvs = List[rg.PolylineCurve]()
+        bb = mesh.GetBoundingBox(True)
+        ztop = bb.Max.Z + 10 * k
+        for ri, rings, b in idx.regs:
+            for g in rings:
+                pl = rg.Polyline([rg.Point3d(x * k, y * k, ztop) for x, y in g] + [rg.Point3d(g[0][0] * k, g[0][1] * k, ztop)])
+                pc = rg.PolylineCurve(pl)
+                try: proj = rg.Curve.ProjectToMesh(pc, mesh, rg.Vector3d(0, 0, -1), tol)
+                except Exception: proj = None
+                for c in proj or []:
+                    ok, p = c.TryGetPolyline()
+                    if not ok:
+                        q = c.ToPolyline(0, 0, 0.05, 0, 0, tol, 0, 0, True)
+                        p = q.ToPolyline() if q else None
+                    if p is not None and p.Count >= 2: crvs.Add(rg.PolylineCurve(p))
+        st["outline_curves"] = crvs.Count
+        # keep each face's original material through the split: one sub-mesh per original material
+        groups = {}
+        for fi, mi in enumerate(fm): groups.setdefault(mi, []).append(fi)
+        per = {}   # material index -> list of meshes
+        pieces_n = 0
+        for mi, faces in groups.items():
+            sub = mesh.DuplicateMesh()
+            if len(groups) > 1:
+                keep = set(faces)
+                sub.Faces.DeleteFaces([i for i in range(mesh.Faces.Count) if i not in keep], True)
+            parts = None
+            if crvs.Count:
+                try: parts = sub.SplitWithProjectedPolylines(crvs, tol)
+                except Exception as ex: st["split_error"] = str(ex)
+            parts = list(parts) if parts else [sub]
+            pieces_n += len(parts)
+            for p in parts:
+                if p.Faces.Count == 0: continue
+                c = p.Faces.GetFaceCenter(0)
+                ri = idx.label(c.X * s, c.Y * s)
+                target = rmat[ri] if ri is not None else mi
+                per.setdefault(target, []).append(p)
+        st["pieces"] = pieces_n
+        results.append((ter, per))
+        stats_all.append(st)
+    return results, stats_all, time.time() - t0
+
+def write(results):
+    """Replace the previous result: one mesh per material on the output layer; original terrain hidden."""
+    d = doc()
+    for o in list(d.Objects):
+        if o.Attributes.GetUserString(TAG): d.Objects.Delete(o, True)
+    li = out_layer(); n = 0
+    for ter, per in results:
+        for mi, parts in per.items():
+            m = rg.Mesh()
+            for p in parts: m.Append(p)
+            m.Vertices.CombineIdentical(True, True)
+            m.Normals.ComputeNormals(); m.Compact()
+            a = Rhino.DocObjects.ObjectAttributes(); a.LayerIndex = li
+            if mi is not None and mi >= 0:
+                a.MaterialSource = Rhino.DocObjects.ObjectMaterialSource.MaterialFromObject; a.MaterialIndex = mi
+            a.SetUserString(TAG, str(ter.Id)); a.Name = "LAT Plan terrain"
+            d.Objects.AddMesh(m, a); n += 1
+        if not ter.IsHidden:
+            ter.Attributes.SetUserString(HIDDEN, "1"); ter.CommitChanges()
+            d.Objects.Hide(ter, True)
+    return n
+
+def restore():
+    d = doc(); n = 0
+    for o in list(d.Objects.GetObjectList(Rhino.DocObjects.ObjectEnumeratorSettings())):
+        if o.Attributes.GetUserString(TAG): d.Objects.Delete(o, True); n += 1
+    s = Rhino.DocObjects.ObjectEnumeratorSettings(); s.HiddenObjects = True
+    for o in d.Objects.GetObjectList(s):
+        if o.Attributes.GetUserString(HIDDEN):
+            d.Objects.Show(o, True)
+            a = o.Attributes.Duplicate(); a.SetUserString(HIDDEN, None); d.Objects.ModifyAttributes(o, a, True)
+    return n

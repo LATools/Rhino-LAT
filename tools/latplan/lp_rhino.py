@@ -56,8 +56,11 @@ def names(o):
 def find_terrains():
     """Top-level objects (blocks or meshes) whose name or layer says terrain; same priority as SketchUp."""
     cands = []
-    for o in doc().Objects:
-        if o.IsDeleted or o.IsHidden: continue
+    es = Rhino.DocObjects.ObjectEnumeratorSettings(); es.HiddenObjects = True
+    for o in doc().Objects.GetObjectList(es):
+        if o.IsDeleted: continue
+        if o.IsHidden and not o.Attributes.GetUserString("LAT_plan_hidden"): continue   # hidden by Update terrain = still the terrain
+        if o.Attributes.GetUserString("LAT_plan_output"): continue
         if not isinstance(o.Geometry, (rg.InstanceReferenceGeometry, rg.Mesh)): continue
         if any(MOD_RE.search(s) for s in names(o)): continue
         cands.append(o)
