@@ -1,4 +1,5 @@
-# LAT Plan for Rhino - reading the Rhino model (LPR-4)
+# LAT Plan for Rhino - reading the Rhino model (LPR-5)
+# LPR-5: snapshot puts the user's view back exactly (Push/PopViewProjection left it Top/parallel); no grid/axes.
 # LPR-4: modifier lines/surfaces (Import buttons) and the top-view snapshot (textures view without a photo).
 # LPR-3: the photo goes to the window as a data URL: a file URL tainted the canvas, so the 3D view (WebGL) failed.
 # Port of the model-reading parts of LAT_plan.rb (SketchUp, LATPLAN-R31). Everything returned to the plan window is
@@ -399,7 +400,7 @@ def snapshot(req):
     px = req.get("px") or [1600]
     iw = int(min(max(int(px[0]), 400), 4096)); ih = max(int(round(iw / a)), 1)
     path = os.path.join(System.IO.Path.GetTempPath(), "lat_plan_snapshot.jpg")
-    vp.PushViewProjection()
+    keep = Rhino.DocObjects.ViewportInfo(vp); keep_name = vp.Name
     try:
         vp.ChangeToParallelProjection(True)
         vp.SetProjection(Rhino.Display.DefinedViewportProjection.Top, None, False)
@@ -408,11 +409,13 @@ def snapshot(req):
         ok, l, r, bo, tp, n, f = vp.GetFrustum()
         c = vp.CameraLocation
         out_b = [(c.X + l) * s, (c.Y + bo) * s, (c.X + r) * s, (c.Y + tp) * s]
-        bmp = view.CaptureToBitmap(sd.Size(iw, ih))
+        bmp = view.CaptureToBitmap(sd.Size(iw, ih), False, False, False)
         if bmp is None: raise Exception("view capture failed")
         bmp.Save(path, sd.Imaging.ImageFormat.Jpeg); bmp.Dispose()
     finally:
-        vp.PopViewProjection(); view.Redraw()
+        vp.SetViewProjection(keep, True)
+        if vp.Name != keep_name: vp.Name = keep_name
+        view.Redraw()
     with open(path, "rb") as fh: data = base64.b64encode(fh.read()).decode()
     return {"url": "data:image/jpeg;base64," + data, "bounds": out_b, "mode": req.get("mode"), "w": iw, "site": bool(req.get("site"))}
 
