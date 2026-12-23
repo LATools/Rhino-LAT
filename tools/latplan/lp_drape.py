@@ -337,7 +337,8 @@ def drop_unused(d, mats):
     for i in mats:
         m = d.Materials[i]
         if m is None or m.IsDeleted or m.Name.startswith("LAT "): continue
-        try: d.Materials.Delete(i)
+        try:
+            if not d.Materials.Delete(m): WRITE_LOG.append("material %d not deleted (in use?)" % i)
         except Exception as ex: WRITE_LOG.append("material %d not deleted: %s" % (i, ex))
 
 def restore():
