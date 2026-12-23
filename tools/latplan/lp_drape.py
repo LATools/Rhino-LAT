@@ -11,7 +11,9 @@ import Rhino, System
 import Rhino.Geometry as rg
 from System.Collections.Generic import List
 
-VERSION = "LPD-3"
+VERSION = "LPD-4"
+# LPD-4: a new graded triangle takes the material of the replaced triangle under its centre (photo tiles),
+# not the most common one: the wrong tile showed the bare base colour (beige).
 # LPD-3: meshes are cleaned (degenerate faces, unused points) and checked before they are added; Rhino silently
 # refuses invalid meshes, which left whole materials out (holes in the terrain).
 # LPD-2: every face is labelled by its own centre (LPD-1 labelled whole split pieces by one face: where an outline did
@@ -100,11 +102,11 @@ def terrain_mesh(R, ter, grade):
     entry = (grade or {}).get(str(ter.Id))
     if entry and entry.get("tris"):
         rm = set(entry.get("remove") or [])
-        keymat = {}; kept = []; corners = []; removed = 0
+        keymat = {}; kept = []; corners = []; removed = 0; old = []
         for w, mi in tris:
             key = R.tri_key([(p[0] * s, p[1] * s, p[2] * s) for p in w])
             if key in rm:
-                removed += 1; keymat[key] = mi; corners.extend(w); continue
+                removed += 1; keymat[key] = mi; corners.extend(w); old.append((w, mi)); continue
             kept.append((w, mi))
         if removed != len(rm):
             stats["grade"] = "SKIPPED (terrain changed: %d/%d triangles found)" % (removed, len(rm))
@@ -114,6 +116,25 @@ def terrain_mesh(R, ter, grade):
             for c in set(corners): grid.setdefault((int(math.floor(c[0] / cell)), int(math.floor(c[1] / cell))), []).append(c)
             tol = 0.002 * k
             fallback_mi = max(set(keymat.values()), key=list(keymat.values()).count) if keymat else -1
+            # plan grid of replaced triangles, to find the one under a new triangle's centre
+            gc = 5.0 * k; tg = {}
+            for w, mi in old:
+                xs = [q[0] for q in w]; ys = [q[1] for q in w]
+                for ax in range(int(math.floor(min(xs) / gc)), int(math.floor(max(xs) / gc)) + 1):
+                    for ay in range(int(math.floor(min(ys) / gc)), int(math.floor(max(ys) / gc)) + 1):
+                        tg.setdefault((ax, ay), []).append((w, mi))
+            def under(x, y):
+                best = None; bd = None
+                for w, mi in tg.get((int(math.floor(x / gc)), int(math.floor(y / gc))), ()):
+                    (x1, y1, _), (x2, y2, _), (x3, y3, _) = w
+                    dd = (y2 - y3) * (x1 - x3) + (x3 - x2) * (y1 - y3)
+                    if abs(dd) < 1e-12: continue
+                    l1 = ((y2 - y3) * (x - x3) + (x3 - x2) * (y - y3)) / dd
+                    l2 = ((y3 - y1) * (x - x3) + (x1 - x3) * (y - y3)) / dd
+                    e = -min(l1, l2, 1 - l1 - l2)
+                    if e <= 0: return mi
+                    if bd is None or e < bd: bd = e; best = mi
+                return best
             for item in entry["tris"]:
                 v = item[0]; key = item[1] if len(item) > 1 else None
                 pts = []
@@ -128,7 +149,11 @@ def terrain_mesh(R, ter, grade):
                     if best is not None:
                         p = best if abs(p[2] - best[2]) < 0.005 * k else (best[0], best[1], p[2])
                     pts.append(p)
-                kept.append((pts, keymat.get(key, fallback_mi)))
+                mi = keymat.get(key)
+                if mi is None:
+                    mi = under(sum(q[0] for q in pts) / 3.0, sum(q[1] for q in pts) / 3.0)
+                    if mi is None: mi = fallback_mi
+                kept.append((pts, mi))
             stats["grade"] = "replaced %d with %d" % (removed, len(entry["tris"]))
             tris = kept
     m = rg.Mesh(); fm = []
