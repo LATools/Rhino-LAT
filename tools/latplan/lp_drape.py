@@ -11,7 +11,9 @@ import Rhino, System
 import Rhino.Geometry as rg
 from System.Collections.Generic import List
 
-VERSION = "LPD-1"
+VERSION = "LPD-2"
+# LPD-2: every face is labelled by its own centre (LPD-1 labelled whole split pieces by one face: where an outline did
+# not close on the mesh, a whole piece took one material and large wrong areas appeared).
 OUT_LAYER = "LAT Plan terrain"
 TAG = "LAT_plan_output"        # user string on result objects
 HIDDEN = "LAT_plan_hidden"     # user string on original terrain objects hidden by an update
@@ -140,6 +142,20 @@ def terrain_mesh(R, ter, grade):
     m.Normals.ComputeNormals()
     return m, fm, stats
 
+def extract(src, faces):
+    """New mesh with the given faces of src."""
+    m = rg.Mesh(); vm = {}
+    for fi in faces:
+        f = src.Faces[fi]
+        ids = []
+        for vi in ((f.A, f.B, f.C, f.D) if f.IsQuad else (f.A, f.B, f.C)):
+            if vi not in vm:
+                v = src.Vertices[vi]; vm[vi] = m.Vertices.Add(v.X, v.Y, v.Z)
+            ids.append(vm[vi])
+        if len(ids) == 4: m.Faces.AddFace(ids[0], ids[1], ids[2], ids[3])
+        else: m.Faces.AddFace(ids[0], ids[1], ids[2])
+    return m
+
 # ---------------------------------------------------------------- cut, label, collect per material
 def drape(R, regions, grade):
     t0 = time.time()
@@ -185,10 +201,13 @@ def drape(R, regions, grade):
             pieces_n += len(parts)
             for p in parts:
                 if p.Faces.Count == 0: continue
-                c = p.Faces.GetFaceCenter(0)
-                ri = idx.label(c.X * s, c.Y * s)
-                target = rmat[ri] if ri is not None else mi
-                per.setdefault(target, []).append(p)
+                byt = {}
+                for fi in range(p.Faces.Count):
+                    c = p.Faces.GetFaceCenter(fi)
+                    ri = idx.label(c.X * s, c.Y * s)
+                    byt.setdefault(rmat[ri] if ri is not None else mi, []).append(fi)
+                for target, fl in byt.items():
+                    per.setdefault(target, []).append(p if len(byt) == 1 else extract(p, fl))
         st["pieces"] = pieces_n
         results.append((ter, per))
         stats_all.append(st)
