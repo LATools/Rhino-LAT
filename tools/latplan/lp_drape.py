@@ -11,7 +11,9 @@ import Rhino, System
 import Rhino.Geometry as rg
 from System.Collections.Generic import List
 
-VERSION = "LPD-4"
+VERSION = "LPD-5"
+# LPD-5: faster face labelling: region edges bucketed in 1 m bands of y, so a point only tests nearby edges;
+# timings per step in the stats.
 # LPD-4: a new graded triangle takes the material of the replaced triangle under its centre (photo tiles),
 # not the most common one: the wrong tile showed the bare base colour (beige).
 # LPD-3: meshes are cleaned (degenerate faces, unused points) and checked before they are added; Rhino silently
@@ -45,13 +47,28 @@ class RegionIndex:
             xs = [p[0] for g in rings for p in g]; ys = [p[1] for g in rings for p in g]
             self.regs.append((ri, rings, (min(xs), min(ys), max(xs), max(ys))))
 
+        # edges of every region bucketed by 1 m bands of y (a crossing test only needs edges spanning that y)
+        self.band = 1.0; self.bands = []
+        for ri, rings, b in self.regs:
+            bk = {}
+            for g in rings:
+                n = len(g)
+                for i in range(n):
+                    x1, y1 = g[i - 1]; x2, y2 = g[i]
+                    if y1 == y2: continue
+                    e = (x1, y1, x2, y2)
+                    for k in range(int(math.floor(min(y1, y2) / self.band)), int(math.floor(max(y1, y2) / self.band)) + 1):
+                        bk.setdefault(k, []).append(e)
+            self.bands.append(bk)
+
     def label(self, x, y):
         """index of the region containing (x, y) in metres; regions from the window are disjoint"""
-        for ri, rings, b in self.regs:
+        k = int(math.floor(y / self.band))
+        for (ri, rings, b), bk in zip(self.regs, self.bands):
             if x < b[0] or x > b[2] or y < b[1] or y > b[3]: continue
             inside = False
-            for g in rings:
-                if pip(x, y, g): inside = not inside
+            for x1, y1, x2, y2 in bk.get(k, ()):
+                if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1: inside = not inside
             if inside: return ri
         return None
 
@@ -192,7 +209,9 @@ def drape(R, regions, grade):
     rmat = {ri: region_material(regions[ri]) for ri, _, _ in idx.regs}
     results = []; stats_all = []
     for ter in R.find_terrains():
+        tt = time.time()
         mesh, fm, st = terrain_mesh(R, ter, grade)
+        st["t_mesh"] = round(time.time() - tt, 2); tt = time.time()
         # region outlines projected straight down onto the terrain (3D polylines on the mesh)
         crvs = List[rg.PolylineCurve]()
         bb = mesh.GetBoundingBox(True)
@@ -210,6 +229,7 @@ def drape(R, regions, grade):
                         p = q.ToPolyline() if q else None
                     if p is not None and p.Count >= 2: crvs.Add(rg.PolylineCurve(p))
         st["outline_curves"] = crvs.Count
+        st["t_project"] = round(time.time() - tt, 2); t_split = t_label = t_extract = 0.0
         # keep each face's original material through the split: one sub-mesh per original material
         groups = {}
         for fi, mi in enumerate(fm): groups.setdefault(mi, []).append(fi)
@@ -220,22 +240,26 @@ def drape(R, regions, grade):
             if len(groups) > 1:
                 keep = set(faces)
                 sub.Faces.DeleteFaces([i for i in range(mesh.Faces.Count) if i not in keep], True)
-            parts = None
+            parts = None; tt = time.time()
             if crvs.Count:
                 try: parts = sub.SplitWithProjectedPolylines(crvs, tol)
                 except Exception as ex: st["split_error"] = str(ex)
             parts = list(parts) if parts else [sub]
+            t_split += time.time() - tt
             pieces_n += len(parts)
             for p in parts:
                 if p.Faces.Count == 0: continue
-                byt = {}
+                byt = {}; tt = time.time()
                 for fi in range(p.Faces.Count):
                     c = p.Faces.GetFaceCenter(fi)
                     ri = idx.label(c.X * s, c.Y * s)
                     byt.setdefault(rmat[ri] if ri is not None else mi, []).append(fi)
+                t_label += time.time() - tt; tt = time.time()
                 for target, fl in byt.items():
                     per.setdefault(target, []).append(p if len(byt) == 1 else extract(p, fl))
+                t_extract += time.time() - tt
         st["pieces"] = pieces_n
+        st["t_split"] = round(t_split, 2); st["t_label"] = round(t_label, 2); st["t_extract"] = round(t_extract, 2)
         results.append((ter, per))
         stats_all.append(st)
     return results, stats_all, time.time() - t0
