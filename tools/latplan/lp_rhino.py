@@ -1,4 +1,4 @@
-# LAT Plan for Rhino - reading the Rhino model (LPR-1)
+# LAT Plan for Rhino - reading the Rhino model (LPR-2)
 # Port of the model-reading parts of LAT_plan.rb (SketchUp, LATPLAN-R31). Everything returned to the plan window is
 # in world metres, like the SketchUp version.
 import os, re, json, math, hashlib
@@ -49,7 +49,9 @@ def layer_visible(idx):
         return True
 
 def names(o):
-    return [o.Attributes.Name or "", layer_name(o)]
+    # like SketchUp's top-level instance name + tag: only the top layer of the path counts (imports put nested
+    # groups' tags under it, e.g. "00 omgivelser bygg::...::Eksisterende terreng" is not a terrain object)
+    return [o.Attributes.Name or "", layer_name(o).split("::")[0]]
 
 def find_terrains():
     """Top-level objects (blocks or meshes) whose name or layer says terrain; same priority as SketchUp."""

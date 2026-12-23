@@ -8,7 +8,7 @@ import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LPH-2"
+VERSION = "LPH-3"
 KEY = "rhino_lat_plan_window"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -119,10 +119,16 @@ class PlanWindow:
         Rhino.RhinoApp.InvokeOnUiThread(System.Action(after))
 
     def js(self, code):
+        # never Eto's synchronous ExecuteScript: it waits for the page and froze Rhino with big payloads (LPH-2)
         if len(code) > 200: log("-> %s... (%d chars)" % (code[:60], len(code)))
         try:
-            if self.core is not None: self.core.ExecuteScriptAsync(code)
-            else: self.wv.ExecuteScript(code)
+            core = self.core
+            if core is None:
+                try: core = self.wv.ControlObject.CoreWebView2
+                except Exception: core = None
+            if core is not None: core.ExecuteScriptAsync(code); return
+            if hasattr(self.wv, "ExecuteScriptAsync"): self.wv.ExecuteScriptAsync(code); return
+            self.wv.ExecuteScript(code)
         except Exception as ex:
             say("script to window failed: %s" % ex)
 
