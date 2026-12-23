@@ -8,7 +8,7 @@ import Rhino, System
 import scriptcontext as sc
 import Eto.Forms as ef, Eto.Drawing as ed
 
-VERSION = "LPH-4"
+VERSION = "LPH-5"   # LPH-5: Import modifier lines/surfaces, snapshot
 KEY = "rhino_lat_plan_window"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -333,6 +333,26 @@ class PlanWindow:
             self.flash("Update failed: %s" % ex)
         finally:
             self.js("LATPLAN.updateDone && LATPLAN.updateDone()")
+
+    def cb_lat_import_modifiers(self, *a):
+        t0 = time.time(); segs = self.R.modifier_segs()
+        say("import modifiers: %d edges in %d ms" % (len(segs), int((time.time() - t0) * 1000)))
+        self.call("importModifiers", {"segs": segs})
+
+    def cb_lat_import_surfaces(self, *a):
+        t0 = time.time(); tris = self.R.modifier_tris()
+        say("import surfaces: %d triangles in %d ms" % (len(tris) // 9, int((time.time() - t0) * 1000)))
+        self.call("importSurfaces", {"tris": tris})
+
+    def cb_lat_snapshot(self, js=None, *a):
+        try:
+            req = json.loads(js) if js else {}
+            out = self.R.snapshot(req)
+            say("snapshot %s: %d px wide, %d kB" % (req.get("mode"), out["w"], len(out["url"]) // 1024))
+            self.call("snapshot", out)
+        except Exception as ex:
+            log(traceback.format_exc()); say("snapshot failed: %s" % ex)
+            self.call("snapshot", {"error": str(ex)})
 
     def cb_lat_restore(self, *a):
         d = Rhino.RhinoDoc.ActiveDoc

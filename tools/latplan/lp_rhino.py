@@ -1,4 +1,5 @@
-# LAT Plan for Rhino - reading the Rhino model (LPR-3)
+# LAT Plan for Rhino - reading the Rhino model (LPR-4)
+# LPR-4: modifier lines/surfaces (Import buttons) and the top-view snapshot (textures view without a photo).
 # LPR-3: the photo goes to the window as a data URL: a file URL tainted the canvas, so the 3D view (WebGL) failed.
 # Port of the model-reading parts of LAT_plan.rb (SketchUp, LATPLAN-R31). Everything returned to the plan window is
 # in world metres, like the SketchUp version.
@@ -309,6 +310,111 @@ def underlay_segs():
         except Exception: pass
         walk(o, rg.Transform.Identity, o.Id in ters, 0)
     return out
+
+# ---------------------------------------------------------------- modifiers (port of import_modifiers / import_surfaces)
+def _mod_layer(o):
+    """The object's own layer (last part of the path = its SketchUp tag) says modifier."""
+    return bool(MOD_RE.search(layer_name(o).split("::")[-1]))
+
+def _mod_container(o):
+    if MOD_RE.search(o.Attributes.Name or "") or _mod_layer(o): return True
+    g = o.Geometry
+    if isinstance(g, rg.InstanceReferenceGeometry):
+        d = doc().InstanceDefinitions.FindId(g.ParentIdefId)
+        if d is not None and MOD_RE.search(d.Name or ""): return True
+    return False
+
+def _mod_walk(fn):
+    """fn(geometry, transform) for every object on a modifier layer or inside a modifier block; never the terrain
+    itself or LAT Plan's own result."""
+    skip = set(o.Id for o in find_terrains())
+    def walk(o, xf, inside, depth):
+        if depth > 40: return
+        if depth == 0 and (o.Id in skip or o.Attributes.GetUserString("LAT_plan_output")): return
+        g = o.Geometry
+        if isinstance(g, rg.InstanceReferenceGeometry):
+            d = doc().InstanceDefinitions.FindId(g.ParentIdefId)
+            if d is None: return
+            x2 = xf * g.Xform; ins = inside or _mod_container(o)
+            for c in d.GetObjects(): walk(c, x2, ins, depth + 1)
+        elif inside or _mod_layer(o):
+            fn(g, xf)
+    es = Rhino.DocObjects.ObjectEnumeratorSettings(); es.HiddenObjects = True; es.LockedObjects = True
+    for o in doc().Objects.GetObjectList(es):
+        if o.IsDeleted: continue
+        try:
+            if o.Attributes.IsInstanceDefinitionObject: continue
+        except Exception: pass
+        walk(o, rg.Transform.Identity, False, 0)
+
+def modifier_segs():
+    """[[x1,y1,z1,x2,y2,z2], ...] world metres: curves, and the borders/creases of meshes and polysurface edges."""
+    s = to_m(); out = []
+    def fn(g, xf):
+        for (x1, y1, z1, x2, y2, z2) in _geom_lines(g, False, None, None):
+            p = rg.Point3d(x1, y1, z1); q = rg.Point3d(x2, y2, z2); p.Transform(xf); q.Transform(xf)
+            if p.DistanceTo(q) < 1e-9: continue
+            out.append([round(p.X * s, 5), round(p.Y * s, 5), round(p.Z * s, 5), round(q.X * s, 5), round(q.Y * s, 5), round(q.Z * s, 5)])
+    _mod_walk(fn)
+    return out
+
+def modifier_tris():
+    """Flat [x1,y1,z1, x2,y2,z2, x3,y3,z3, ...] world metres of meshes and polysurfaces on modifiers."""
+    s = to_m(); out = []
+    def fn(g, xf):
+        if isinstance(g, rg.Mesh): ms = [g]
+        elif isinstance(g, (rg.Brep, rg.Extrusion)):
+            b = g if isinstance(g, rg.Brep) else g.ToBrep()
+            try: ms = list(rg.Mesh.CreateFromBrep(b, rg.MeshingParameters.Default) or [])
+            except Exception: ms = []
+        elif isinstance(g, rg.SubD):
+            try: ms = [rg.Mesh.CreateFromSubD(g, 2)]
+            except Exception: ms = []
+        else: return
+        for m in ms:
+            if m is None: continue
+            V = m.Vertices; pts = []
+            for i in range(V.Count):
+                p = rg.Point3d(V[i]); p.Transform(xf); pts.append((round(p.X * s, 5), round(p.Y * s, 5), round(p.Z * s, 5)))
+            for f in m.Faces:
+                for tri in ((f.A, f.B, f.C), (f.A, f.C, f.D)) if f.IsQuad else ((f.A, f.B, f.C),):
+                    for i in tri: out.extend(pts[i])
+    _mod_walk(fn)
+    return out
+
+# ---------------------------------------------------------------- snapshot from above (port of snapshot)
+def snapshot(req):
+    """Top view of the model as a JPEG data URL, like SketchUp's snapshot; the user's view is put back after."""
+    import System.Drawing as sd
+    s = to_m(); k = 1.0 / s
+    view = doc().Views.ActiveView
+    if view is None: raise Exception("no active view")
+    vp = view.ActiveViewport
+    if req.get("site"):
+        bb = doc().Objects.BoundingBoxVisible
+        b = [bb.Min.X * s, bb.Min.Y * s, bb.Max.X * s, bb.Max.Y * s]; zt = bb.Max.Z
+    else:
+        b = [float(v) for v in req["bounds"]]; zt = doc().Objects.BoundingBoxVisible.Max.Z
+    sz = vp.Size; a = float(sz.Width) / max(sz.Height, 1)
+    px = req.get("px") or [1600]
+    iw = int(min(max(int(px[0]), 400), 4096)); ih = max(int(round(iw / a)), 1)
+    path = os.path.join(System.IO.Path.GetTempPath(), "lat_plan_snapshot.jpg")
+    vp.PushViewProjection()
+    try:
+        vp.ChangeToParallelProjection(True)
+        vp.SetProjection(Rhino.Display.DefinedViewportProjection.Top, None, False)
+        box = rg.BoundingBox(rg.Point3d(b[0] * k, b[1] * k, zt - 1), rg.Point3d(b[2] * k, b[3] * k, zt))
+        vp.ZoomBoundingBox(box)
+        ok, l, r, bo, tp, n, f = vp.GetFrustum()
+        c = vp.CameraLocation
+        out_b = [(c.X + l) * s, (c.Y + bo) * s, (c.X + r) * s, (c.Y + tp) * s]
+        bmp = view.CaptureToBitmap(sd.Size(iw, ih))
+        if bmp is None: raise Exception("view capture failed")
+        bmp.Save(path, sd.Imaging.ImageFormat.Jpeg); bmp.Dispose()
+    finally:
+        vp.PopViewProjection(); view.Redraw()
+    with open(path, "rb") as fh: data = base64.b64encode(fh.read()).decode()
+    return {"url": "data:image/jpeg;base64," + data, "bounds": out_b, "mode": req.get("mode"), "w": iw, "site": bool(req.get("site"))}
 
 # ---------------------------------------------------------------- coloured faces seen from above (materials view)
 def _hex(c):
