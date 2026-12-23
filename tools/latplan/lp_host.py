@@ -300,6 +300,9 @@ class PlanWindow:
         try:
             data = json.loads(js)
             regions = data.get("regions") or []
+            try:
+                with open(os.path.join(ROOT, "cache", "latplan_last_update.json"), "w", encoding="utf-8") as fh: fh.write(js)
+            except Exception: pass
             if not R.find_terrains():
                 self.flash('No terrain found: its name or layer must contain "ter".'); return
             R.put("regions", json.dumps(regions, separators=(",", ":")))
