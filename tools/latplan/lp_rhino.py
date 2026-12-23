@@ -1,7 +1,8 @@
-# LAT Plan for Rhino - reading the Rhino model (LPR-2)
+# LAT Plan for Rhino - reading the Rhino model (LPR-3)
+# LPR-3: the photo goes to the window as a data URL: a file URL tainted the canvas, so the 3D view (WebGL) failed.
 # Port of the model-reading parts of LAT_plan.rb (SketchUp, LATPLAN-R31). Everything returned to the plan window is
 # in world metres, like the SketchUp version.
-import os, re, json, math, hashlib
+import os, re, json, math, hashlib, base64
 import Rhino, System
 import Rhino.Geometry as rg
 import Rhino.Render as rr
@@ -140,6 +141,10 @@ def photo_of(mat):
         return None
     return path, W, H, rt.LocalMappingTransform
 
+def data_url(path):
+    mime = "image/png" if path.lower().endswith(".png") else "image/jpeg"
+    with open(path, "rb") as f: return "data:%s;base64,%s" % (mime, base64.b64encode(f.read()).decode())
+
 def file_url(path):
     return System.Uri(path).AbsoluteUri
 
@@ -187,7 +192,7 @@ def build_terrain_import():
         mat, path, W, H, M, pxm, tl = best
         xs = v[0::3]; ys = v[1::3]
         cx = (min(xs) + max(xs)) / 2 if xs else 0; cy = (min(ys) + max(ys)) / 2 if ys else 0
-        photo = {"name": mat.Name, "w": W, "h": H, "pxm": round(pxm, 2), "map": photo_map(W, H, M, s, cx, cy), "file": file_url(path)}
+        photo = {"name": mat.Name, "w": W, "h": H, "pxm": round(pxm, 2), "map": photo_map(W, H, M, s, cx, cy), "file": data_url(path)}
         for i in sorted(tl):
             if runs and runs[-1][0] + runs[-1][1] == i: runs[-1][1] += 1
             else: runs.append([i, 1])
